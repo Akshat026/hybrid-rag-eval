@@ -1,0 +1,16 @@
+# Fast deterministic CI thresholds (for --ci-fast tfidf + lexical backend without model downloads)
+default_strategy: hybrid_rrf_rerank
+top_k: 5
+
+thresholds:
+  min_recall_at_k: 0.95
+  min_mrr_at_k: 0.95
+  min_ndcg_at_k: 0.95
+  min_context_precision: 0.85
+  min_context_recall: 0.85
+  min_faithfulness: 0.90
+  min_answer_relevance: 0.45
+  max_p95_latency_ms: 500.0
+  max_avg_cost_usd: 0.01
+
+require_hybrid_beats_dense_mrr: true

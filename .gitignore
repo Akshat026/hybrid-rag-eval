@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+dist/
+build/
+.env
+data/qdrant_db/
+data/semantic_cache.db
+data/bm25_index.pkl
+reports/*.json
+!reports/baseline_ablation.json

@@ -1,0 +1,81 @@
+"""Application settings and pricing configuration."""
+
+from pathlib import Path
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    """Runtime configuration loaded from environment variables or .env."""
+
+    model_config = SettingsConfigDict(
+        env_file=str(PROJECT_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Embedding & Reranker
+    embedding_backend: Literal["huggingface", "tfidf"] = "huggingface"
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    reranker_backend: Literal["cross-encoder", "lexical", "none"] = "cross-encoder"
+    reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+
+    # Vector Store
+    vector_store_backend: Literal["qdrant", "memory"] = "qdrant"
+    qdrant_path: str = str(PROJECT_ROOT / "data" / "qdrant_db")
+    qdrant_url: str | None = None
+    qdrant_api_key: str | None = None
+    qdrant_collection: str = "hybrid_rag_chunks"
+
+    # Sparse BM25 persistence
+    bm25_index_path: str = str(PROJECT_ROOT / "data" / "bm25_index.pkl")
+
+    # LLM Provider
+    llm_provider: Literal["mock", "gemini", "openai", "ollama"] = "mock"
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-2.5-flash"
+    openai_api_key: str | None = None
+    openai_model: str = "gpt-4o-mini"
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "llama3.1:8b"
+
+    # Semantic Cache
+    cache_enabled: bool = True
+    cache_similarity_threshold: float = 0.92
+    cache_db_path: str = str(PROJECT_ROOT / "data" / "semantic_cache.db")
+
+    # Chunking & Retrieval defaults
+    chunk_size: int = 450
+    chunk_overlap: int = 80
+    top_k: int = 5
+    candidate_k: int = 20
+    rrf_k: int = 60
+    dense_weight: float = 1.0
+    sparse_weight: float = 1.0
+
+    # Corpus & Eval defaults
+    corpus_dir: str = str(PROJECT_ROOT / "data" / "corpus")
+    golden_dataset_path: str = str(PROJECT_ROOT / "data" / "eval" / "golden_dataset.json")
+    thresholds_path: str = str(PROJECT_ROOT / "config" / "eval_thresholds.yaml")
+    reports_dir: str = str(PROJECT_ROOT / "reports")
+
+
+# Approximate USD per 1M tokens for transparent cost estimation
+MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
+    "mock": (0.0, 0.0),
+    "gemini-2.5-flash": (0.15, 0.60),
+    "gemini-2.5-pro": (1.25, 10.00),
+    "gpt-4o-mini": (0.15, 0.60),
+    "gpt-4o": (2.50, 10.00),
+    "ollama": (0.0, 0.0),
+}
+
+
+def estimate_cost_usd(model_name: str, prompt_tokens: int, completion_tokens: int) -> float:
+    """Estimate query generation cost in USD based on token counts."""
+    in_rate, out_rate = MODEL_PRICING_PER_1M.get(model_name, (0.15, 0.60))
+    return round((prompt_tokens * in_rate + completion_tokens * out_rate) / 1_000_000, 6)

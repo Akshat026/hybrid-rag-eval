@@ -1,0 +1,160 @@
+"""Shared Pydantic data models for ingestion, retrieval, generation, and evaluation."""
+
+from typing import Literal
+from pydantic import BaseModel, Field
+
+
+RetrievalStrategy = Literal[
+    "dense_only",
+    "sparse_only",
+    "hybrid_rrf",
+    "hybrid_rrf_rerank",
+]
+
+
+class Document(BaseModel):
+    """Represents an ingested source document prior to chunking."""
+
+    doc_id: str
+    title: str
+    source: str
+    content: str
+    doc_type: str = "markdown"
+    metadata: dict[str, str] = Field(default_factory=dict)
+
+
+class Chunk(BaseModel):
+    """Represents a section-aware chunk stored in vector and BM25 indexes."""
+
+    chunk_id: str
+    doc_id: str
+    title: str
+    source: str
+    section: str
+    chunk_index: int
+    text: str
+    char_start: int = 0
+    char_end: int = 0
+
+
+class RetrievedChunk(BaseModel):
+    """A retrieved chunk with transparent per-stage score attribution."""
+
+    chunk: Chunk
+    final_score: float
+    dense_score: float | None = None
+    dense_rank: int | None = None
+    sparse_score: float | None = None
+    sparse_rank: int | None = None
+    rrf_score: float | None = None
+    rerank_score: float | None = None
+
+
+class StageLatency(BaseModel):
+    """Stage-by-stage timing breakdown in milliseconds."""
+
+    cache_lookup_ms: float = 0.0
+    embed_query_ms: float = 0.0
+    dense_search_ms: float = 0.0
+    sparse_search_ms: float = 0.0
+    fusion_ms: float = 0.0
+    rerank_ms: float = 0.0
+    generation_ms: float = 0.0
+    total_ms: float = 0.0
+
+
+class QueryRequest(BaseModel):
+    """API request payload for RAG query execution."""
+
+    query: str = Field(..., min_length=2)
+    strategy: RetrievalStrategy = "hybrid_rrf_rerank"
+    top_k: int = Field(default=5, ge=1, le=20)
+    use_cache: bool = True
+
+
+class QueryResponse(BaseModel):
+    """Complete RAG response with citations, retrieved evidence, and telemetry."""
+
+    query: str
+    strategy: RetrievalStrategy
+    answer: str
+    citations: list[str] = Field(default_factory=list)
+    retrieved_chunks: list[RetrievedChunk] = Field(default_factory=list)
+    cache_hit: bool = False
+    cache_similarity: float | None = None
+    model_used: str = "mock"
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+    latency: StageLatency = Field(default_factory=StageLatency)
+
+
+class GoldenCase(BaseModel):
+    """Single ground-truth evaluation example."""
+
+    case_id: str
+    query: str
+    category: str  # e.g., exact_error_code, conceptual, procedural
+    expected_doc_ids: list[str]
+    expected_keywords: list[str]
+    reference_answer: str
+
+
+class CaseEvalResult(BaseModel):
+    """Evaluation scores for one golden query under a specific strategy."""
+
+    case_id: str
+    category: str
+    query: str
+    recall_at_k: float
+    precision_at_k: float
+    mrr_at_k: float
+    ndcg_at_k: float
+    context_precision: float
+    context_recall: float
+    faithfulness: float
+    answer_relevance: float
+    latency_ms: float
+    cost_usd: float
+    retrieved_doc_ids: list[str]
+    answer_preview: str
+
+
+class StrategySummary(BaseModel):
+    """Aggregated benchmark metrics for a single retrieval strategy."""
+
+    strategy: RetrievalStrategy
+    num_cases: int
+    recall_at_k: float
+    precision_at_k: float
+    mrr_at_k: float
+    ndcg_at_k: float
+    context_precision: float
+    context_recall: float
+    faithfulness: float
+    answer_relevance: float
+    p50_latency_ms: float
+    p95_latency_ms: float
+    avg_cost_usd: float
+    cases: list[CaseEvalResult] = Field(default_factory=list)
+
+
+class GateCheckResult(BaseModel):
+    """Result of CI regression gate check against configured thresholds."""
+
+    passed: bool
+    failures: list[str] = Field(default_factory=list)
+    checked_strategy: RetrievalStrategy
+    thresholds_applied: dict[str, float | bool] = Field(default_factory=dict)
+
+
+class AblationReport(BaseModel):
+    """Full 4-way ablation benchmark and regression gate outcome."""
+
+    timestamp_utc: str
+    embedding_backend: str
+    reranker_backend: str
+    llm_provider: str
+    top_k: int
+    summaries: list[StrategySummary]
+    gate_check: GateCheckResult | None = None

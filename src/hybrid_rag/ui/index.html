@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HybridRAG-Eval | Retrieval &amp; Regression Console</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">HR</div>
+        <div>
+          <h1>HybridRAG-Eval</h1>
+          <p class="subtitle">Dense + BM25 (RRF) + Cross-Encoder Reranking + Semantic Cache + Regression CI</p>
+        </div>
+      </div>
+      <div class="status-pills" id="status-pills">
+        <span class="pill">Loading runtime...</span>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab-btn active" data-tab="query-tab">Query &amp; Score Inspector</button>
+      <button class="tab-btn" data-tab="eval-tab">4-Way Ablation &amp; CI Gate</button>
+      <button class="tab-btn" data-tab="corpus-tab">Corpus &amp; Live Ingestion</button>
+    </nav>
+
+    <main>
+      <!-- TAB 1: QUERY & INSPECTOR -->
+      <section id="query-tab" class="tab-panel active">
+        <div class="card query-card">
+          <div class="sample-chips">
+            <span class="label-muted">Try:</span>
+            <button class="chip" data-q="What causes Exit Code 137 OOMKilled in Kubernetes pods and how does tmpfs affect cgroup v2?">Exit Code 137 / OOMKilled</button>
+            <button class="chip" data-q="How do you fix HTTP 502 Bad Gateway caused by keep-alive race conditions behind an ALB?">HTTP 502 Keep-Alive</button>
+            <button class="chip" data-q="How do you triage and prevent PostgreSQL deadlocks with SQLSTATE 40P01?">SQLSTATE 40P01 Deadlock</button>
+            <button class="chip" data-q="Why does CoreDNS ndots:5 cause extra DNS lookups for external domains?">CoreDNS ndots:5</button>
+          </div>
+
+          <div class="query-controls">
+            <textarea id="query-input" rows="2" placeholder="Ask an SRE / backend / Kubernetes runbook question..."></textarea>
+            <div class="control-row">
+              <label>
+                Strategy
+                <select id="strategy-select">
+                  <option value="hybrid_rrf_rerank" selected>Hybrid RRF + Reranker</option>
+                  <option value="hybrid_rrf">Hybrid RRF (No Rerank)</option>
+                  <option value="dense_only">Dense Vector Only</option>
+                  <option value="sparse_only">BM25 Sparse Only</option>
+                </select>
+              </label>
+              <label>
+                Top-K
+                <input id="topk-input" type="number" min="1" max="15" value="5" />
+              </label>
+              <label class="checkbox-label">
+                <input id="cache-checkbox" type="checkbox" checked />
+                Semantic Cache
+              </label>
+              <div class="btn-group">
+                <button id="clear-cache-btn" class="btn btn-secondary" type="button">Clear Cache</button>
+                <button id="run-query-btn" class="btn btn-primary" type="button">Run Query</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="query-results" class="hidden">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <h2>Grounded Answer</h2>
+                <div id="answer-badges" class="badge-row"></div>
+              </div>
+              <div id="answer-text" class="answer-box"></div>
+              <div id="citations-row" class="citations-row"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>Telemetry &amp; Latency Waterfall</h2>
+                <span id="total-latency-badge" class="pill"></span>
+              </div>
+              <div id="latency-bars" class="latency-bars"></div>
+              <div id="cost-tokens-row" class="meta-grid"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Retrieved Evidence &amp; Per-Stage Score Attribution</h2>
+              <span class="label-muted">Dense + BM25 Ranks &rarr; RRF &rarr; Reranker</span>
+            </div>
+            <div id="chunks-list" class="chunks-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: ABLATION & CI GATE -->
+      <section id="eval-tab" class="tab-panel">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>4-Way Retrieval Ablation &amp; Regression CI Gate</h2>
+              <p class="subtitle">Compares Dense Only, BM25 Sparse Only, Hybrid RRF, and Hybrid RRF + Reranker on the 24-case golden dataset.</p>
+            </div>
+            <button id="run-eval-btn" class="btn btn-primary" type="button">Run Full Ablation Benchmark</button>
+          </div>
+          <div id="gate-banner" class="gate-banner hidden"></div>
+          <div id="eval-empty" class="empty-state">Loading latest evaluation report...</div>
+          <div id="eval-content" class="hidden">
+            <div class="chart-grid" id="ablation-charts"></div>
+            <div class="table-wrap">
+              <table id="ablation-table">
+                <thead>
+                  <tr>
+                    <th>Strategy</th>
+                    <th>Recall@k</th>
+                    <th>MRR@k</th>
+                    <th>NDCG@k</th>
+                    <th>Ctx Precision</th>
+                    <th>Ctx Recall</th>
+                    <th>Faithfulness</th>
+                    <th>Answer Rel</th>
+                    <th>p50 (ms)</th>
+                    <th>p95 (ms)</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+
+            <div class="drilldown-header">
+              <h3>Per-Case Drilldown (<span id="drilldown-strategy-label">hybrid_rrf_rerank</span>)</h3>
+              <select id="drilldown-strategy-select">
+                <option value="hybrid_rrf_rerank">hybrid_rrf_rerank</option>
+                <option value="hybrid_rrf">hybrid_rrf</option>
+                <option value="dense_only">dense_only</option>
+                <option value="sparse_only">sparse_only</option>
+              </select>
+            </div>
+            <div class="table-wrap">
+              <table id="cases-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Category</th>
+                    <th>Query</th>
+                    <th>Recall</th>
+                    <th>MRR</th>
+                    <th>Ctx Rec</th>
+                    <th>Faithful</th>
+                    <th>Retrieved Docs</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: CORPUS & INGESTION -->
+      <section id="corpus-tab" class="tab-panel">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h2>Indexed Runbooks</h2>
+              <span id="corpus-stats-pill" class="pill"></span>
+            </div>
+            <div class="table-wrap">
+              <table id="corpus-table">
+                <thead>
+                  <tr>
+                    <th>Document ID</th>
+                    <th>Title</th>
+                    <th>Source</th>
+                    <th>Chunks</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Ingest Custom Runbook</h2>
+            </div>
+            <form id="ingest-file-form" class="stack-form">
+              <label>
+                Upload Markdown, Text, PDF, or JSON
+                <input id="file-input" type="file" accept=".md,.markdown,.txt,.pdf,.json" />
+              </label>
+              <button class="btn btn-primary" type="submit">Upload &amp; Index File</button>
+            </form>
+            <hr class="divider" />
+            <form id="ingest-text-form" class="stack-form">
+              <label>
+                Or Paste Runbook Markdown
+                <input id="raw-title-input" type="text" placeholder="Runbook Title (e.g., Kafka Consumer Lag SOP)" />
+              </label>
+              <textarea id="raw-text-input" rows="6" placeholder="# Kafka Consumer Lag SOP&#10;Steps to diagnose consumer group lag..."></textarea>
+              <button class="btn btn-secondary" type="submit">Index Inline Markdown</button>
+            </form>
+            <div id="ingest-status" class="ingest-status"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

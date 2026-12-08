@@ -1,0 +1,194 @@
+[
+  {
+    "case_id": "eval-01",
+    "category": "exact_error_code",
+    "query": "What causes Exit Code 137 OOMKilled in Kubernetes pods and how does tmpfs affect cgroup v2 memory?",
+    "expected_doc_ids": ["k8s-pod-crashloop"],
+    "expected_keywords": ["137", "oomkilled", "sigkill", "limits.memory", "tmpfs", "cgroup"],
+    "reference_answer": "Exit Code 137 means the Linux kernel OOM killer sent SIGKILL because container RSS plus page cache exceeded resources.limits.memory, and cgroup v2 accounting includes tmpfs mounts such as /dev/shm and memory-backed emptyDir."
+  },
+  {
+    "case_id": "eval-02",
+    "category": "procedural",
+    "query": "How should livenessProbe, readinessProbe, and startupProbe be configured to prevent cascading restarts?",
+    "expected_doc_ids": ["k8s-pod-crashloop"],
+    "expected_keywords": ["startupprobe", "livenessprobe", "readinessprobe", "postgres", "endpoints"],
+    "reference_answer": "Use startupProbe for slow-booting containers, point livenessProbe to a lightweight /health/live check that avoids external dependencies like Postgres or Redis, and use readinessProbe to remove pods from Service Endpoints without restarting them."
+  },
+  {
+    "case_id": "eval-03",
+    "category": "exact_error_code",
+    "query": "What does Exit Code 143 indicate during Kubernetes rolling updates?",
+    "expected_doc_ids": ["k8s-pod-crashloop"],
+    "expected_keywords": ["143", "sigterm", "terminationgraceperiodseconds", "30s"],
+    "reference_answer": "Exit Code 143 indicates graceful SIGTERM termination, commonly triggered when terminationGracePeriodSeconds expires during rolling updates or node drains, or when livenessProbe repeatedly fails."
+  },
+  {
+    "case_id": "eval-04",
+    "category": "exact_error_code",
+    "query": "How do you fix HTTP 502 Bad Gateway caused by keep-alive race conditions behind an ALB?",
+    "expected_doc_ids": ["k8s-ingress-dns"],
+    "expected_keywords": ["502", "keep-alive", "timeout-keep-alive", "65", "60s", "prestop"],
+    "reference_answer": "Configure the upstream server keep-alive timeout strictly higher than the load balancer idle timeout, such as Uvicorn --timeout-keep-alive 65 when ALB idle timeout is 60s, and add a preStop sleep hook during rolling deployments."
+  },
+  {
+    "case_id": "eval-05",
+    "category": "exact_error_code",
+    "query": "Why does CoreDNS ndots:5 cause extra DNS lookups for external domains and how do you fix it?",
+    "expected_doc_ids": ["k8s-ingress-dns"],
+    "expected_keywords": ["ndots:5", "ndots", "dnsconfig", "nodelocal", "169.254.20.10"],
+    "reference_answer": "With ndots:5, external FQDNs with fewer than five dots trigger 4 to 5 search-domain lookups before resolving externally; mitigate by setting ndots to 2 in dnsConfig, appending a trailing dot, or deploying NodeLocal DNSCache."
+  },
+  {
+    "case_id": "eval-06",
+    "category": "conceptual",
+    "query": "What is the difference between HTTP 502 Bad Gateway and HTTP 504 Gateway Timeout at NGINX Ingress?",
+    "expected_doc_ids": ["k8s-ingress-dns"],
+    "expected_keywords": ["502", "504", "prematurely", "proxy-read-timeout", "60s"],
+    "reference_answer": "HTTP 502 means the upstream pod closed the TCP connection prematurely or sent a malformed response, whereas HTTP 504 means the upstream accepted the connection but did not send headers within proxy-read-timeout."
+  },
+  {
+    "case_id": "eval-07",
+    "category": "conceptual",
+    "query": "Why should you avoid calling requests.get or synchronous psycopg2 inside a FastAPI async def route?",
+    "expected_doc_ids": ["fastapi-production-guide"],
+    "expected_keywords": ["event loop", "async def", "asyncio.to_thread", "threadpool", "lifespan"],
+    "reference_answer": "Synchronous blocking I/O inside an async def endpoint blocks the single-threaded asyncio event loop and freezes concurrent requests; use plain def, asyncio.to_thread, or a shared httpx.AsyncClient initialized in lifespan."
+  },
+  {
+    "case_id": "eval-08",
+    "category": "exact_error_code",
+    "query": "How do you prevent SQLAlchemy TimeoutError QueuePool limit reached when calling external LLM APIs?",
+    "expected_doc_ids": ["fastapi-production-guide"],
+    "expected_keywords": ["queuepool", "transaction", "pool_pre_ping", "pool_recycle", "pgbouncer"],
+    "reference_answer": "Never hold an open database transaction during an external LLM call; close the session before the API call, enable pool_pre_ping=True and pool_recycle=1800, and keep total worker pool connections within 80 percent of max_connections."
+  },
+  {
+    "case_id": "eval-09",
+    "category": "procedural",
+    "query": "What headers and keepalive practices prevent proxy buffering on FastAPI SSE LLM streams?",
+    "expected_doc_ids": ["fastapi-production-guide"],
+    "expected_keywords": ["x-accel-buffering", "keepalive", "streamingresponse", "15 seconds"],
+    "reference_answer": "Return the X-Accel-Buffering: no header on StreamingResponse and send periodic SSE keepalive comments every 15 seconds so proxies do not buffer or drop idle streams."
+  },
+  {
+    "case_id": "eval-10",
+    "category": "exact_error_code",
+    "query": "How do you triage and prevent PostgreSQL deadlocks with SQLSTATE 40P01?",
+    "expected_doc_ids": ["postgres-replication-deadlocks"],
+    "expected_keywords": ["40p01", "pg_stat_activity", "log_lock_waits", "ascending", "backoff"],
+    "reference_answer": "Inspect pg_stat_activity with log_lock_waits enabled, enforce deterministic ascending primary-key lock ordering before SELECT FOR UPDATE or batch updates, keep transactions short, and retry 40P01 with exponential backoff."
+  },
+  {
+    "case_id": "eval-11",
+    "category": "procedural",
+    "query": "How can you measure PostgreSQL read-replica WAL replay lag and reduce recovery conflicts?",
+    "expected_doc_ids": ["postgres-replication-deadlocks"],
+    "expected_keywords": ["pg_stat_replication", "pg_wal_lsn_diff", "replay_lag", "5,000", "hot_standby_feedback"],
+    "reference_answer": "Query pg_stat_replication using pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn), batch large primary writes into 5,000 to 10,000 row chunks, and review long replica queries or hot_standby_feedback."
+  },
+  {
+    "case_id": "eval-12",
+    "category": "conceptual",
+    "query": "Why do idle in transaction sessions cause PostgreSQL autovacuum bloat?",
+    "expected_doc_ids": ["postgres-replication-deadlocks"],
+    "expected_keywords": ["idle in transaction", "xmin", "autovacuum", "60s", "0.02"],
+    "reference_answer": "Long-lived idle in transaction sessions pin the xmin horizon so autovacuum cannot reclaim dead tuples; enforce idle_in_transaction_session_timeout = '60s' and lower autovacuum_vacuum_scale_factor to 0.02 on high-churn tables."
+  },
+  {
+    "case_id": "eval-13",
+    "category": "exact_error_code",
+    "query": "How do you fix Redis OOM command not allowed when used memory > maxmemory for a semantic cache?",
+    "expected_doc_ids": ["redis-cache-runbook"],
+    "expected_keywords": ["maxmemory", "allkeys-lru", "allkeys-lfu", "bigkeys", "scan"],
+    "reference_answer": "Set maxmemory-policy to allkeys-lru or allkeys-lfu for pure caches instead of noeviction, and inspect large keys safely using redis-cli --bigkeys or SCAN rather than KEYS *."
+  },
+  {
+    "case_id": "eval-14",
+    "category": "conceptual",
+    "query": "What strategies prevent a Redis cache stampede or thundering herd on hot key expiration?",
+    "expected_doc_ids": ["redis-cache-runbook"],
+    "expected_keywords": ["singleflight", "nx", "probabilistic", "jitter", "15%"],
+    "reference_answer": "Use a distributed mutex lock (SET NX PX) so only one worker recomputes on miss, apply probabilistic early expiration (XFetch), and add +/-15% random jitter to TTL values."
+  },
+  {
+    "case_id": "eval-15",
+    "category": "procedural",
+    "query": "What are the acknowledge SLAs and update cadences for SEV-1 and SEV-2 incidents?",
+    "expected_doc_ids": ["incident-response-sop"],
+    "expected_keywords": ["sev-1", "5 minutes", "15 minutes", "sev-2", "30 minutes"],
+    "reference_answer": "SEV-1 requires a 5-minute acknowledgement SLA and status updates every 15 minutes; SEV-2 requires a 15-minute acknowledgement SLA and updates every 30 minutes."
+  },
+  {
+    "case_id": "eval-16",
+    "category": "conceptual",
+    "query": "What is the role of the Incident Commander during a SEV-1 outage and when is a postmortem due?",
+    "expected_doc_ids": ["incident-response-sop"],
+    "expected_keywords": ["incident commander", "terminal", "48", "rollback", "blameless"],
+    "reference_answer": "The Incident Commander coordinates severity and escalation without running terminal debugging commands directly, prioritizes canary rollback before root-causing, and ensures a blameless postmortem is published within 48 business hours."
+  },
+  {
+    "case_id": "eval-17",
+    "category": "conceptual",
+    "query": "Which OpenTelemetry spans should every production RAG request emit and what latency SLOs apply?",
+    "expected_doc_ids": ["observability-slo-guide"],
+    "expected_keywords": ["rag.cache_lookup", "rag.fusion_rerank", "1800", "50 ms", "recall@5"],
+    "reference_answer": "Emit rag.cache_lookup, rag.embed_query, rag.retrieve_dense, rag.retrieve_sparse, rag.fusion_rerank, and rag.llm_generate spans, targeting p95 <= 1800 ms for uncached hybrid queries and <= 50 ms for semantic cache hits."
+  },
+  {
+    "case_id": "eval-18",
+    "category": "conceptual",
+    "query": "Why must high-cardinality fields like query_text or user_id be kept out of Prometheus metric labels?",
+    "expected_doc_ids": ["observability-slo-guide"],
+    "expected_keywords": ["cardinality", "prometheus", "tsdb", "oom", "span"],
+    "reference_answer": "Unbounded Prometheus labels like user_id or query_text cause TSDB memory exhaustion and OOM crashes; keep high-cardinality fields in OpenTelemetry trace span attributes and structured JSON logs."
+  },
+  {
+    "case_id": "eval-19",
+    "category": "procedural",
+    "query": "What triggers automatic Argo Rollouts canary abort and what is the manual undo command?",
+    "expected_doc_ids": ["cicd-canary-rollback"],
+    "expected_keywords": ["argo rollouts", "1.0%", "2500", "abort", "undo"],
+    "reference_answer": "Argo Rollouts aborts if 5xx error rate exceeds 1.0%, p95 latency exceeds 2500 ms for two consecutive 2-minute intervals, or pods restart; manual rollback uses kubectl argo rollouts abort and undo."
+  },
+  {
+    "case_id": "eval-20",
+    "category": "procedural",
+    "query": "What checks does the automated RAG Quality Regression Gate enforce on pull requests?",
+    "expected_doc_ids": ["cicd-canary-rollback", "observability-slo-guide"],
+    "expected_keywords": ["ablation", "recall@5", "mrr@5", "faithfulness", "dense_only"],
+    "reference_answer": "The CI gate runs the 4-way ablation benchmark against golden_dataset.json, verifies Recall@5, MRR@5, NDCG@5, Faithfulness, and p95 latency budgets, and confirms hybrid_rrf_rerank meets or exceeds dense_only MRR@5."
+  },
+  {
+    "case_id": "eval-21",
+    "category": "procedural",
+    "query": "How should Python Uvicorn workers and JVM heap flags be tuned to avoid container OOM kills?",
+    "expected_doc_ids": ["k8s-pod-crashloop"],
+    "expected_keywords": ["max-requests", "maxrampercentage", "75.0", "burstable", "workers"],
+    "reference_answer": "Cap Python worker count and configure --max-requests 2000 --max-requests-jitter 200, set -XX:MaxRAMPercentage=75.0 for JVM containers, and size requests.memory close to steady-state working set."
+  },
+  {
+    "case_id": "eval-22",
+    "category": "exact_error_code",
+    "query": "How do you protect a FastAPI deployment from returning raw schema internals on HTTP 422 errors?",
+    "expected_doc_ids": ["fastapi-production-guide"],
+    "expected_keywords": ["422", "requestvalidationerror", "pydantic", "exc.errors"],
+    "reference_answer": "Override the FastAPI RequestValidationError handler to log structured exc.errors() internally without exposing raw internal schema paths on HTTP 422 responses."
+  },
+  {
+    "case_id": "eval-23",
+    "category": "conceptual",
+    "query": "How should Redis hot keys be mitigated when one cluster shard saturates CPU?",
+    "expected_doc_ids": ["redis-cache-runbook"],
+    "expected_keywords": ["shard", "client-side tracking", "l1", "lru", "5-second"],
+    "reference_answer": "Enable Redis client-side tracking or add a short-lived in-process L1 LRU cache with a ~5-second TTL for heavily read hot keys so traffic does not overwhelm a single shard."
+  },
+  {
+    "case_id": "eval-24",
+    "category": "conceptual",
+    "query": "Why are multi-window burn-rate alerts preferred over static threshold alerts for SLO paging?",
+    "expected_doc_ids": ["observability-slo-guide"],
+    "expected_keywords": ["burn-rate", "14.4x", "false-positive", "error budget", "30-day"],
+    "reference_answer": "Multi-window burn-rate alerts such as 14.4x over 1h and 5m detect sustained error budget depletion while avoiding noisy false-positive night pages from brief spikes."
+  }
+]
