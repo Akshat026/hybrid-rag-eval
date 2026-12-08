@@ -61,16 +61,36 @@ def test_api_end_to_end_query_cache_ingest_and_eval(tmp_path: Path):
         assert d2["cache_hit"] is True
         assert d2["cache_similarity"] >= 0.99
 
-        # Live ingestion
+        # Live ingestion + re-ingestion cleanup + deletion
         r_ing = client.post(
             "/api/ingest",
             data={
                 "title": "Kafka Consumer Lag Runbook",
-                "raw_text": "# Kafka Consumer Lag Runbook\nCheck consumer group offsets with kafka-consumer-groups.sh --describe.",
+                "raw_text": "# Kafka Consumer Lag Runbook\n" + ("Check consumer group offsets with kafka-consumer-groups.sh --describe. " * 20),
             },
         )
         assert r_ing.status_code == 200
-        assert r_ing.json()["chunks_added"] >= 1
+        initial_chunks = r_ing.json()["chunks_added"]
+        assert initial_chunks >= 2
+
+        # Re-ingesting a shorter version of the same doc_id should replace old chunks cleanly
+        r_reing = client.post(
+            "/api/ingest",
+            data={
+                "title": "Kafka Consumer Lag Runbook",
+                "raw_text": "# Kafka Consumer Lag Runbook\nShort updated note.",
+            },
+        )
+        assert r_reing.status_code == 200
+        assert r_reing.json()["chunks_added"] == 1
+        corpus_docs = {d["doc_id"]: d for d in client.get("/api/corpus").json()["documents"]}
+        assert corpus_docs["custom-kafka-consumer-lag-runbo"]["chunks"] == 1
+
+        # Delete document endpoint
+        r_del = client.delete("/api/corpus/custom-kafka-consumer-lag-runbo")
+        assert r_del.status_code == 200
+        assert r_del.json()["chunks_removed"] == 1
+        assert client.delete("/api/corpus/custom-kafka-consumer-lag-runbo").status_code == 404
 
         # Eval endpoint
         r_eval = client.post("/api/eval/run?top_k=5")

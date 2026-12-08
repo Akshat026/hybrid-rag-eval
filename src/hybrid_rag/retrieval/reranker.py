@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from itertools import pairwise
 
 from hybrid_rag.models import RetrievedChunk
 from hybrid_rag.retrieval.sparse import tokenize_technical
@@ -54,13 +55,13 @@ class LexicalOverlapReranker(Reranker):
             return []
         q_tokens = tokenize_technical(query)
         q_set = set(q_tokens)
-        q_bigrams = set(zip(q_tokens, q_tokens[1:]))
+        q_bigrams = set(pairwise(q_tokens))
 
         rescored: list[RetrievedChunk] = []
         for item in candidates:
             d_tokens = tokenize_technical(f"{item.chunk.title} {item.chunk.section} {item.chunk.text}")
             d_set = set(d_tokens)
-            d_bigrams = set(zip(d_tokens, d_tokens[1:]))
+            d_bigrams = set(pairwise(d_tokens))
 
             uni_cov = len(q_set & d_set) / max(len(q_set), 1)
             bi_cov = len(q_bigrams & d_bigrams) / max(len(q_bigrams), 1)

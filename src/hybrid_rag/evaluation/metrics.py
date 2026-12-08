@@ -11,7 +11,6 @@ from hybrid_rag.models import RetrievedChunk
 from hybrid_rag.retrieval.embeddings import Embedder
 from hybrid_rag.retrieval.sparse import tokenize_technical
 
-
 _CITATION_TAG_RE = re.compile(r"\[[a-zA-Z0-9_-]+#c\d+\]")
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 

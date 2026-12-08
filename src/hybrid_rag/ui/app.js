@@ -89,9 +89,13 @@ function renderQueryResult(data) {
     <span class="pill">Model: ${esc(data.model_used)}</span>
   `;
 
-  document.getElementById("citations-row").innerHTML = (data.citations || [])
+  const validCitations = (data.citations || [])
     .map((c) => `<span class="citation-tag">[${esc(c)}]</span>`)
     .join("");
+  const invalidCitations = (data.invalid_citations || []).length
+    ? `<span class="pill fail" title="Citations not present in retrieved chunks">Ungrounded citations: ${esc(data.invalid_citations.join(", "))}</span>`
+    : "";
+  document.getElementById("citations-row").innerHTML = `${validCitations}${invalidCitations}`;
 
   const lat = data.latency || {};
   document.getElementById("total-latency-badge").textContent = `Total: ${lat.total_ms?.toFixed(1) ?? 0} ms`;
@@ -283,9 +287,20 @@ async function loadCorpus() {
         <td>${esc(d.title)}</td>
         <td>${esc(d.source)}</td>
         <td>${d.chunks}</td>
+        <td><button class="btn btn-secondary delete-doc-btn" type="button" data-doc-id="${esc(d.doc_id)}">Delete</button></td>
       </tr>`
     )
     .join("");
+
+  document.querySelectorAll(".delete-doc-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const docId = btn.dataset.docId;
+      btn.disabled = true;
+      await fetch(`/api/corpus/${encodeURIComponent(docId)}`, { method: "DELETE" });
+      loadCorpus();
+      loadHealth();
+    });
+  });
 }
 
 document.getElementById("run-query-btn").addEventListener("click", runQuery);

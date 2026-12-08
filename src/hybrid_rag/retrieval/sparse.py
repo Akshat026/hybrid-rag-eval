@@ -10,7 +10,6 @@ from rank_bm25 import BM25Okapi
 
 from hybrid_rag.models import Chunk
 
-
 # Matches alphanumeric tokens including internal :, -, _, . (e.g. ndots:5, SQLSTATE, 40P01, 502)
 _COMPOUND_RE = re.compile(r"[a-zA-Z0-9]+(?:[:._-][a-zA-Z0-9]+)*")
 _SUBTOKEN_RE = re.compile(r"[a-zA-Z0-9]+")

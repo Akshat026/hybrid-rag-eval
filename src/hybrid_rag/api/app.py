@@ -16,7 +16,6 @@ from hybrid_rag.ingestion import load_document_from_bytes
 from hybrid_rag.models import AblationReport, Document, QueryRequest, QueryResponse
 from hybrid_rag.retrieval.pipeline import HybridRAGPipeline
 
-
 UI_DIR = Path(__file__).resolve().parents[1] / "ui"
 
 
@@ -111,6 +110,18 @@ def create_app(
         return {
             "ingested_documents": [d.doc_id for d in docs],
             "chunks_added": added_chunks,
+            "total_chunks": rag.vector_store.count(),
+        }
+
+    @application.delete("/api/corpus/{doc_id}")
+    async def delete_corpus_document(doc_id: str) -> dict:
+        rag = _get_pipeline()
+        removed = await asyncio.to_thread(rag.delete_document, doc_id)
+        if removed == 0:
+            raise HTTPException(status_code=404, detail=f"Document '{doc_id}' not found.")
+        return {
+            "deleted_doc_id": doc_id,
+            "chunks_removed": removed,
             "total_chunks": rag.vector_store.count(),
         }
 

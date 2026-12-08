@@ -10,7 +10,6 @@ from pypdf import PdfReader
 
 from hybrid_rag.models import Document
 
-
 _DOC_ID_RE = re.compile(r"\*\*Document ID:\*\*\s*`([^`]+)`")
 _H1_RE = re.compile(r"^#\s+(.+)$", re.MULTILINE)
 

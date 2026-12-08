@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import uuid
 from abc import ABC, abstractmethod
 from pathlib import Path
-import uuid
 
 import numpy as np
 from qdrant_client import QdrantClient
@@ -39,6 +39,10 @@ class VectorStore(ABC):
     @abstractmethod
     def clear(self) -> None:
         """Delete all stored chunks."""
+
+    @abstractmethod
+    def delete_by_doc_id(self, doc_id: str) -> int:
+        """Delete all chunks belonging to doc_id and return removed count."""
 
 
 class InMemoryVectorStore(VectorStore):
@@ -78,6 +82,13 @@ class InMemoryVectorStore(VectorStore):
     def clear(self) -> None:
         self._chunks.clear()
         self._vectors.clear()
+
+    def delete_by_doc_id(self, doc_id: str) -> int:
+        to_remove = [cid for cid, chunk in self._chunks.items() if chunk.doc_id == doc_id]
+        for cid in to_remove:
+            self._chunks.pop(cid, None)
+            self._vectors.pop(cid, None)
+        return len(to_remove)
 
 
 class QdrantVectorStore(VectorStore):
@@ -167,3 +178,15 @@ class QdrantVectorStore(VectorStore):
     def clear(self) -> None:
         self.client.delete_collection(collection_name=self.collection_name)
         self._ensure_collection()
+
+    def delete_by_doc_id(self, doc_id: str) -> int:
+        doc_filter = qm.Filter(
+            must=[qm.FieldCondition(key="doc_id", match=qm.MatchValue(value=doc_id))]
+        )
+        removed = int(self.client.count(collection_name=self.collection_name, count_filter=doc_filter).count or 0)
+        if removed:
+            self.client.delete(
+                collection_name=self.collection_name,
+                points_selector=qm.FilterSelector(filter=doc_filter),
+            )
+        return removed

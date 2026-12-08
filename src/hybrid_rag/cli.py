@@ -3,19 +3,18 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import sys
+from pathlib import Path
 
+import uvicorn
 from rich.console import Console
 from rich.table import Table
-import uvicorn
 
 from hybrid_rag.config import Settings
 from hybrid_rag.evaluation import render_ablation_markdown, run_ablation_suite
 from hybrid_rag.ingestion import load_corpus_directory
 from hybrid_rag.models import QueryRequest
 from hybrid_rag.retrieval.pipeline import HybridRAGPipeline
-
 
 console = Console()
 
@@ -59,7 +58,6 @@ def cmd_eval(args: argparse.Namespace) -> int:
         settings.embedding_backend = "tfidf"
         settings.reranker_backend = "lexical"
         settings.vector_store_backend = "memory"
-        settings.thresholds_path = str(Path(settings.thresholds_path).with_name("eval_thresholds_fast.yaml"))
         settings.thresholds_path = str(Path(settings.thresholds_path).with_name("eval_thresholds_fast.yaml"))
 
     pipeline = HybridRAGPipeline(settings=settings)

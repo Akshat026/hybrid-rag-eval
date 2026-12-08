@@ -5,7 +5,6 @@ from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -46,6 +45,8 @@ class Settings(BaseSettings):
     # Semantic Cache
     cache_enabled: bool = True
     cache_similarity_threshold: float = 0.92
+    cache_ttl_seconds: int = 86400
+    cache_max_entries: int = 1000
     cache_db_path: str = str(PROJECT_ROOT / "data" / "semantic_cache.db")
 
     # Chunking & Retrieval defaults

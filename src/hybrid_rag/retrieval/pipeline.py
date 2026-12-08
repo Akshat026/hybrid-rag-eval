@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import time
-from pathlib import Path
 
 from hybrid_rag.cache import SemanticCache
 from hybrid_rag.config import Settings, estimate_cost_usd
@@ -24,7 +23,6 @@ from hybrid_rag.retrieval.fusion import reciprocal_rank_fusion
 from hybrid_rag.retrieval.reranker import Reranker, build_reranker
 from hybrid_rag.retrieval.sparse import BM25Retriever
 from hybrid_rag.retrieval.vector_store import InMemoryVectorStore, QdrantVectorStore, VectorStore
-
 
 _CITATION_RE = re.compile(r"\[([a-zA-Z0-9_-]+#c\d+)\]")
 
@@ -71,9 +69,26 @@ class HybridRAGPipeline:
             SemanticCache(
                 db_path=self.settings.cache_db_path,
                 similarity_threshold=self.settings.cache_similarity_threshold,
+                namespace=self._cache_namespace(),
+                ttl_seconds=self.settings.cache_ttl_seconds,
+                max_entries=self.settings.cache_max_entries,
             )
             if self.settings.cache_enabled
             else None
+        )
+
+    def _cache_namespace(self) -> str:
+        """Build a cache namespace isolating entries by active embedding, reranker, and LLM config."""
+        llm_model = {
+            "mock": "mock",
+            "gemini": self.settings.gemini_model,
+            "openai": self.settings.openai_model,
+            "ollama": self.settings.ollama_model,
+        }.get(self.settings.llm_provider, self.settings.llm_provider)
+        return (
+            f"embed={self.settings.embedding_backend}:{self.settings.embedding_model}"
+            f"|rerank={self.settings.reranker_backend}:{self.settings.reranker_model}"
+            f"|llm={self.settings.llm_provider}:{llm_model}"
         )
 
     def ensure_corpus_loaded(self) -> int:
@@ -94,6 +109,10 @@ class HybridRAGPipeline:
         if rebuild:
             self.vector_store.clear()
             self.bm25.index_chunks([])
+        else:
+            for doc_id in {doc.doc_id for doc in docs}:
+                self.vector_store.delete_by_doc_id(doc_id)
+                self.bm25.delete_by_doc_id(doc_id)
 
         chunks: list[Chunk] = chunk_documents(
             docs,
@@ -101,6 +120,8 @@ class HybridRAGPipeline:
             chunk_overlap=self.settings.chunk_overlap,
         )
         if not chunks:
+            if not rebuild and self.settings.vector_store_backend == "qdrant" and self.settings.qdrant_path != ":memory:":
+                self.bm25.save(self.settings.bm25_index_path)
             return 0
 
         embeddings = self.embedder.embed_documents([c.text for c in chunks])
@@ -116,6 +137,18 @@ class HybridRAGPipeline:
         if self.cache is not None:
             self.cache.clear()
         return len(chunks)
+
+    def delete_document(self, doc_id: str) -> int:
+        """Remove all chunks for doc_id from both vector store and BM25, and invalidate cache."""
+        vec_removed = self.vector_store.delete_by_doc_id(doc_id)
+        bm25_removed = self.bm25.delete_by_doc_id(doc_id)
+        removed = max(vec_removed, bm25_removed)
+        if removed:
+            if self.settings.vector_store_backend == "qdrant" and self.settings.qdrant_path != ":memory:":
+                self.bm25.save(self.settings.bm25_index_path)
+            if self.cache is not None:
+                self.cache.clear()
+        return removed
 
     def retrieve(
         self,
@@ -234,9 +267,10 @@ class HybridRAGPipeline:
         lat.generation_ms = round((time.perf_counter() - t0) * 1000, 3)
         lat.total_ms = round((time.perf_counter() - t_start) * 1000, 3)
 
-        citations = sorted(set(_CITATION_RE.findall(gen.answer)))
-        if not citations:
-            citations = [rc.chunk.chunk_id for rc in chunks[:3]]
+        valid_chunk_ids = {rc.chunk.chunk_id for rc in chunks}
+        raw_citations = sorted(set(_CITATION_RE.findall(gen.answer)))
+        citations = [cid for cid in raw_citations if cid in valid_chunk_ids]
+        invalid_citations = [cid for cid in raw_citations if cid not in valid_chunk_ids]
 
         cost_usd = estimate_cost_usd(gen.model_used, gen.prompt_tokens, gen.completion_tokens)
         response = QueryResponse(
@@ -244,6 +278,7 @@ class HybridRAGPipeline:
             strategy=request.strategy,
             answer=gen.answer,
             citations=citations,
+            invalid_citations=invalid_citations,
             retrieved_chunks=chunks,
             cache_hit=False,
             cache_similarity=None,

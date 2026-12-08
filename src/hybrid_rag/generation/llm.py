@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-import re
 
 import httpx
 
 from hybrid_rag.config import Settings
 from hybrid_rag.models import RetrievedChunk
 from hybrid_rag.retrieval.sparse import tokenize_technical
-
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 

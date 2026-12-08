@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -29,7 +29,6 @@ from hybrid_rag.models import (
     StrategySummary,
 )
 from hybrid_rag.retrieval.pipeline import HybridRAGPipeline
-
 
 ALL_STRATEGIES: tuple[RetrievalStrategy, ...] = (
     "dense_only",
@@ -242,7 +241,7 @@ def run_ablation_suite(
 
     summaries = [evaluate_strategy(pipeline, eval_cases, strat, top_k=k) for strat in strategies]
     report = AblationReport(
-        timestamp_utc=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        timestamp_utc=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         embedding_backend=pipeline.settings.embedding_backend,
         reranker_backend=pipeline.settings.reranker_backend,
         llm_provider=pipeline.settings.llm_provider,

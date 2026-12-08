@@ -15,15 +15,27 @@ from hybrid_rag.models import QueryResponse, RetrievalStrategy
 class SemanticCache:
     """Stores query embeddings and serialized QueryResponse objects in SQLite."""
 
-    def __init__(self, db_path: str | Path, similarity_threshold: float = 0.92) -> None:
+    def __init__(
+        self,
+        db_path: str | Path,
+        similarity_threshold: float = 0.92,
+        namespace: str = "default",
+        ttl_seconds: int = 86400,
+        max_entries: int = 1000,
+    ) -> None:
         self.db_path = str(db_path)
         self.similarity_threshold = similarity_threshold
+        self.namespace = namespace
+        self.ttl_seconds = ttl_seconds
+        self.max_entries = max_entries
         self._hits = 0
         self._misses = 0
 
         if self.db_path != ":memory:":
             Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=30.0)
+        if self.db_path != ":memory:":
+            self._conn.execute("PRAGMA journal_mode=WAL")
         self._init_schema()
 
     def _init_schema(self) -> None:
@@ -31,6 +43,7 @@ class SemanticCache:
             """
             CREATE TABLE IF NOT EXISTS semantic_cache (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                namespace TEXT NOT NULL DEFAULT 'default',
                 query TEXT NOT NULL,
                 strategy TEXT NOT NULL,
                 top_k INTEGER NOT NULL,
@@ -40,21 +53,56 @@ class SemanticCache:
             )
             """
         )
+        cols = {row[1] for row in self._conn.execute("PRAGMA table_info(semantic_cache)").fetchall()}
+        if "namespace" not in cols:
+            self._conn.execute("ALTER TABLE semantic_cache ADD COLUMN namespace TEXT NOT NULL DEFAULT 'default'")
         self._conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_cache_strategy ON semantic_cache(strategy, top_k)"
+            "CREATE INDEX IF NOT EXISTS idx_cache_lookup ON semantic_cache(namespace, strategy, top_k)"
         )
         self._conn.commit()
+
+    def _prune_expired(self) -> int:
+        if self.ttl_seconds <= 0:
+            return 0
+        cutoff = time.time() - self.ttl_seconds
+        has_expired = self._conn.execute(
+            "SELECT 1 FROM semantic_cache WHERE created_at < ? LIMIT 1",
+            (cutoff,),
+        ).fetchone()
+        if not has_expired:
+            return 0
+        cur = self._conn.execute("DELETE FROM semantic_cache WHERE created_at < ?", (cutoff,))
+        self._conn.commit()
+        return int(cur.rowcount or 0)
+
+    def _enforce_max_entries(self) -> int:
+        if self.max_entries <= 0:
+            return 0
+        cur = self._conn.execute(
+            """
+            DELETE FROM semantic_cache
+            WHERE id NOT IN (
+                SELECT id FROM semantic_cache ORDER BY id DESC LIMIT ?
+            )
+            """,
+            (self.max_entries,),
+        )
+        self._conn.commit()
+        return int(cur.rowcount or 0)
 
     def lookup(
         self,
         query_vector: list[float],
         strategy: RetrievalStrategy,
         top_k: int,
+        namespace: str | None = None,
     ) -> tuple[QueryResponse, float] | None:
         """Return cached QueryResponse and similarity score if >= threshold."""
+        self._prune_expired()
+        ns = namespace or self.namespace
         rows = self._conn.execute(
-            "SELECT embedding_json, response_json FROM semantic_cache WHERE strategy = ? AND top_k = ?",
-            (strategy, top_k),
+            "SELECT embedding_json, response_json FROM semantic_cache WHERE namespace = ? AND strategy = ? AND top_k = ?",
+            (ns, strategy, top_k),
         ).fetchall()
 
         if not rows:
@@ -96,14 +144,18 @@ class SemanticCache:
         strategy: RetrievalStrategy,
         top_k: int,
         response: QueryResponse,
+        namespace: str | None = None,
     ) -> None:
         """Persist a query embedding and its response."""
+        self._prune_expired()
+        ns = namespace or self.namespace
         self._conn.execute(
             """
-            INSERT INTO semantic_cache (query, strategy, top_k, embedding_json, response_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO semantic_cache (namespace, query, strategy, top_k, embedding_json, response_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                ns,
                 query,
                 strategy,
                 top_k,
@@ -113,6 +165,7 @@ class SemanticCache:
             ),
         )
         self._conn.commit()
+        self._enforce_max_entries()
 
     def clear(self) -> int:
         """Remove all cached entries and return deleted count."""
@@ -122,7 +175,8 @@ class SemanticCache:
         self._misses = 0
         return int(cur.rowcount or 0)
 
-    def stats(self) -> dict[str, int | float]:
+    def stats(self) -> dict[str, int | float | str]:
+        self._prune_expired()
         row = self._conn.execute("SELECT COUNT(*) FROM semantic_cache").fetchone()
         entries = int(row[0]) if row else 0
         total = self._hits + self._misses
@@ -131,6 +185,7 @@ class SemanticCache:
             "hits": self._hits,
             "misses": self._misses,
             "hit_rate": round(self._hits / total, 4) if total > 0 else 0.0,
+            "namespace": self.namespace,
         }
 
     def close(self) -> None:

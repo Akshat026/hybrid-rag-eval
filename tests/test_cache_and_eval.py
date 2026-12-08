@@ -1,5 +1,7 @@
 """Unit tests for semantic cache, evaluation metrics, and regression gate."""
 
+import sqlite3
+import time
 from pathlib import Path
 
 from hybrid_rag.cache import SemanticCache
@@ -72,6 +74,45 @@ def test_semantic_cache_hit_and_clear(tmp_path: Path):
     assert cache.clear() == 1
     assert cache.lookup(q_vec, strategy="hybrid_rrf_rerank", top_k=5) is None
     cache.close()
+
+
+def test_semantic_cache_namespace_ttl_and_max_entries(tmp_path: Path):
+    embedder = FastHashEmbedder()
+    db_path = tmp_path / "cache_ns.db"
+    q_vec = embedder.embed_query("How do I fix PostgreSQL deadlocks?")
+    resp = QueryResponse(
+        query="How do I fix PostgreSQL deadlocks?",
+        strategy="hybrid_rrf_rerank",
+        answer="Use deterministic lock ordering [postgres-replication-deadlocks#c0].",
+    )
+
+    # Namespace isolation
+    cache_a = SemanticCache(db_path=db_path, similarity_threshold=0.90, namespace="llm=mock", max_entries=2)
+    cache_b = SemanticCache(db_path=db_path, similarity_threshold=0.90, namespace="llm=gemini", max_entries=2)
+    cache_a.store(resp.query, q_vec, "hybrid_rrf_rerank", 5, resp)
+    assert cache_a.lookup(q_vec, "hybrid_rrf_rerank", 5) is not None
+    assert cache_b.lookup(q_vec, "hybrid_rrf_rerank", 5) is None
+
+    # Max-entries eviction (keep latest 2)
+    q2 = embedder.embed_query("Query two about DNS ndots:5")
+    q3 = embedder.embed_query("Query three about Exit Code 137")
+    cache_a.store("q2", q2, "hybrid_rrf_rerank", 5, resp.model_copy(update={"query": "q2"}))
+    cache_a.store("q3", q3, "hybrid_rrf_rerank", 5, resp.model_copy(update={"query": "q3"}))
+    assert cache_a.stats()["entries"] == 2
+    assert cache_a.lookup(q_vec, "hybrid_rrf_rerank", 5) is None  # oldest entry evicted
+    cache_a.close()
+    cache_b.close()
+
+    # TTL expiration
+    cache_ttl = SemanticCache(db_path=tmp_path / "cache_ttl.db", similarity_threshold=0.90, ttl_seconds=10)
+    cache_ttl.store(resp.query, q_vec, "hybrid_rrf_rerank", 5, resp)
+    conn = sqlite3.connect(tmp_path / "cache_ttl.db")
+    conn.execute("UPDATE semantic_cache SET created_at = ?", (time.time() - 60,))
+    conn.commit()
+    conn.close()
+    assert cache_ttl.lookup(q_vec, "hybrid_rrf_rerank", 5) is None
+    assert cache_ttl.stats()["entries"] == 0
+    cache_ttl.close()
 
 
 def test_regression_gate_passes_and_catches_regressions(tmp_path: Path):

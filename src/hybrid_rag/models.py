@@ -1,8 +1,8 @@
 """Shared Pydantic data models for ingestion, retrieval, generation, and evaluation."""
 
 from typing import Literal
-from pydantic import BaseModel, Field
 
+from pydantic import BaseModel, Field
 
 RetrievalStrategy = Literal[
     "dense_only",
@@ -79,6 +79,7 @@ class QueryResponse(BaseModel):
     strategy: RetrievalStrategy
     answer: str
     citations: list[str] = Field(default_factory=list)
+    invalid_citations: list[str] = Field(default_factory=list)
     retrieved_chunks: list[RetrievedChunk] = Field(default_factory=list)
     cache_hit: bool = False
     cache_similarity: float | None = None

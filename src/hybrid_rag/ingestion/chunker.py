@@ -6,7 +6,6 @@ import re
 
 from hybrid_rag.models import Chunk, Document
 
-
 _HEADER_RE = re.compile(r"^(#{1,4})\s+(.+)$", re.MULTILINE)
 
 
