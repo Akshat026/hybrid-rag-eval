@@ -31,9 +31,20 @@ jobs:
           key: ${{ runner.os }}-hf-bge-minilm
 
       - name: Run full HuggingFace + CrossEncoder ablation & CI gate
+        env:
+          LLM_PROVIDER: ${{ secrets.GEMINI_API_KEY != '' && 'gemini' || 'mock' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ENTAILMENT_BACKEND: nli
         run: |
-          python -m hybrid_rag.cli eval --ci
+          if [ -n "${GEMINI_API_KEY}" ]; then
+            python -m hybrid_rag.cli eval --ci --llm-judge
+            python -m hybrid_rag.cli calibrate-judge
+          else
+            python -m hybrid_rag.cli eval --ci
+            python -m hybrid_rag.cli calibrate-judge --fast
+          fi
           cat reports/latest_ablation.md >> "$GITHUB_STEP_SUMMARY"
+          cat reports/judge_calibration.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload neural ablation reports
         if: always()

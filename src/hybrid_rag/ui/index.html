@@ -23,7 +23,7 @@
 
     <nav class="tabs" role="tablist">
       <button class="tab-btn active" data-tab="query-tab">Query &amp; Score Inspector</button>
-      <button class="tab-btn" data-tab="eval-tab">4-Way Ablation &amp; CI Gate</button>
+      <button class="tab-btn" data-tab="eval-tab">Ablation Workbench &amp; CI Gate</button>
       <button class="tab-btn" data-tab="corpus-tab">Corpus &amp; Live Ingestion</button>
     </nav>
 
@@ -46,6 +46,11 @@
                 Strategy
                 <select id="strategy-select">
                   <option value="hybrid_rrf_rerank" selected>Hybrid RRF + Reranker</option>
+                  <option value="hybrid_parent_doc">Hybrid + Parent-Doc Expansion</option>
+                  <option value="hybrid_metadata_routed">Hybrid + Metadata Routing</option>
+                  <option value="hybrid_mmr_rerank">Hybrid + MMR Dedup + Reranker</option>
+                  <option value="hybrid_hyde_rerank">Hybrid + HyDE + Reranker</option>
+                  <option value="hybrid_multiquery_rerank">Hybrid + Multi-Query + Reranker</option>
                   <option value="hybrid_rrf">Hybrid RRF (No Rerank)</option>
                   <option value="dense_only">Dense Vector Only</option>
                   <option value="sparse_only">BM25 Sparse Only</option>
@@ -103,6 +108,12 @@
               </div>
               <div id="answer-text" class="answer-box"></div>
               <div id="citations-row" class="citations-row"></div>
+              <div id="feedback-bar" class="btn-group" style="margin-top:12px; align-items:center;">
+                <span class="label-muted">Rate answer:</span>
+                <button id="thumb-up-btn" class="btn btn-secondary" type="button" title="Helpful & grounded">&#128077; Up</button>
+                <button id="thumb-down-btn" class="btn btn-secondary" type="button" title="Inaccurate — capture candidate golden case">&#128078; Down</button>
+                <span id="feedback-status" class="label-muted"></span>
+              </div>
             </div>
 
             <div class="card">
@@ -131,9 +142,14 @@
           <div class="card-header">
             <div>
               <h2>4-Way Retrieval Ablation &amp; Regression CI Gate</h2>
-              <p class="subtitle">Compares Dense Only, BM25 Sparse Only, Hybrid RRF, and Hybrid RRF + Reranker on the 24-case golden dataset.</p>
+              <p class="subtitle">Compares Dense Only, BM25 Sparse Only, Hybrid RRF, and Hybrid RRF + Reranker across 157 cases (25.5% unanswerable, tune/held-out splits, 95% bootstrap CIs).</p>
             </div>
             <div class="btn-group">
+              <select id="eval-split-select" style="width:auto;min-width:130px;">
+                <option value="all" selected>Split: All</option>
+                <option value="held_out">Split: Held-Out</option>
+                <option value="tune">Split: Tune</option>
+              </select>
               <label class="checkbox-label" style="padding-bottom:0;">
                 <input id="use-judge-checkbox" type="checkbox" />
                 Use LLM Judge
@@ -143,6 +159,7 @@
             </div>
           </div>
           <div id="gate-banner" class="gate-banner hidden"></div>
+          <div id="refusal-banner" class="gate-banner passed hidden" style="margin-top:8px;"></div>
           <div id="eval-empty" class="empty-state">Loading latest evaluation report...</div>
           <div id="eval-content" class="hidden">
             <div class="chart-grid" id="ablation-charts"></div>
@@ -209,6 +226,11 @@
               <h3>Per-Case Drilldown (<span id="drilldown-strategy-label">hybrid_rrf_rerank</span>)</h3>
               <select id="drilldown-strategy-select">
                 <option value="hybrid_rrf_rerank">hybrid_rrf_rerank</option>
+                <option value="hybrid_parent_doc">hybrid_parent_doc</option>
+                <option value="hybrid_metadata_routed">hybrid_metadata_routed</option>
+                <option value="hybrid_mmr_rerank">hybrid_mmr_rerank</option>
+                <option value="hybrid_hyde_rerank">hybrid_hyde_rerank</option>
+                <option value="hybrid_multiquery_rerank">hybrid_multiquery_rerank</option>
                 <option value="hybrid_rrf">hybrid_rrf</option>
                 <option value="dense_only">dense_only</option>
                 <option value="sparse_only">sparse_only</option>
@@ -248,8 +270,10 @@
                     <th>Recall@k</th>
                     <th>MRR@k</th>
                     <th>Ctx Rec</th>
-                    <th>p95 (ms)</th>
-                    <th>Score</th>
+                    <th>Tune Score</th>
+                    <th>HO Recall</th>
+                    <th>HO MRR</th>
+                    <th>HO Score</th>
                   </tr>
                 </thead>
                 <tbody></tbody>

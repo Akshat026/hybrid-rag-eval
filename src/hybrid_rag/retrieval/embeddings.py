@@ -50,11 +50,16 @@ class HuggingFaceEmbedder(Embedder):
             self._get_model()
         return int(self._dim or 384)
 
-    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+    def embed_documents(self, texts: list[str], batch_size: int = 64) -> list[list[float]]:
         if not texts:
             return []
         model = self._get_model()
-        vectors = model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
+        vectors = model.encode(
+            texts,
+            batch_size=batch_size,
+            normalize_embeddings=True,
+            show_progress_bar=False,
+        )
         return np.asarray(vectors, dtype=np.float32).tolist()
 
     def embed_query(self, query: str) -> list[float]:

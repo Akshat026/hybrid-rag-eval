@@ -7,6 +7,7 @@ import re
 import sqlite3
 from pathlib import Path
 
+import numpy as np
 from rank_bm25 import BM25Okapi
 
 from hybrid_rag.models import Chunk
@@ -85,8 +86,16 @@ class BM25Retriever:
         if not q_tokens:
             return []
         scores = self._bm25.get_scores(q_tokens)
-        candidate_indices = [i for i, chunk in enumerate(self._chunks) if chunk_matches_filters(chunk, filters)]
-        ranked_indices = sorted(candidate_indices, key=lambda i: float(scores[i]), reverse=True)[:top_k]
+        if not filters:
+            n_top = min(top_k, len(scores))
+            if len(scores) > n_top * 4:
+                part_idx = np.argpartition(-scores, n_top - 1)[:n_top]
+                ranked_indices = part_idx[np.argsort(-scores[part_idx])].tolist()
+            else:
+                ranked_indices = np.argsort(-scores)[:n_top].tolist()
+        else:
+            candidate_indices = [i for i, chunk in enumerate(self._chunks) if chunk_matches_filters(chunk, filters)]
+            ranked_indices = sorted(candidate_indices, key=lambda i: float(scores[i]), reverse=True)[:top_k]
         return [(self._chunks[i], float(scores[i])) for i in ranked_indices if float(scores[i]) > 0.0]
 
     def save(self, path: str | Path) -> None:

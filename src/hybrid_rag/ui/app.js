@@ -5,6 +5,8 @@ const state = {
   apiKey: sessionStorage.getItem("hybrid_rag_api_key") || "",
 };
 
+let lastQueryResponse = null;
+
 function esc(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -238,6 +240,9 @@ function focusChunk(chunkId) {
 }
 
 function renderQueryResult(data) {
+  lastQueryResponse = data;
+  const fbStatus = document.getElementById("feedback-status");
+  if (fbStatus) fbStatus.textContent = "";
   document.getElementById("query-results").classList.remove("hidden");
   const ansEl = document.getElementById("answer-text");
   ansEl.innerHTML = renderSafeMarkdown(data.answer);
@@ -257,6 +262,9 @@ function renderQueryResult(data) {
   const expandedBadge = data.expanded_query
     ? `<span class="pill accent" title="${esc(data.expanded_query)}">Expanded Query</span>`
     : "";
+  const entailBadge = data.citation_entailment_rate != null
+    ? `<span class="pill ${data.citation_entailment_rate >= 0.8 ? "ok" : "warn"}" title="Fraction of cited sentences entailed by their cited chunk">Cite Entailment: ${(data.citation_entailment_rate * 100).toFixed(0)}%</span>`
+    : "";
 
   document.getElementById("answer-badges").innerHTML = `
     <span class="pill accent">${esc(data.strategy)}</span>
@@ -264,6 +272,7 @@ function renderQueryResult(data) {
     ${refusalBadge}
     ${condensedBadge}
     ${expandedBadge}
+    ${entailBadge}
     <span class="pill">Model: ${esc(data.model_used)}</span>
   `;
 
@@ -273,8 +282,11 @@ function renderQueryResult(data) {
   const invalidCitations = (data.invalid_citations || []).length
     ? `<span class="pill fail" title="Citations not present in retrieved chunks">Ungrounded citations: ${esc(data.invalid_citations.join(", "))}</span>`
     : "";
+  const unentailedCitations = (data.unentailed_citations || []).length
+    ? `<span class="pill warn" title="Citations not entailed by the cited chunk text">Unentailed citations: ${esc(data.unentailed_citations.join(", "))}</span>`
+    : "";
   const citationsEl = document.getElementById("citations-row");
-  citationsEl.innerHTML = `${validCitations}${invalidCitations}`;
+  citationsEl.innerHTML = `${validCitations}${invalidCitations}${unentailedCitations}`;
   citationsEl.querySelectorAll(".citation-tag").forEach((b) => {
     b.addEventListener("click", () => focusChunk(b.dataset.cid));
   });
@@ -308,6 +320,7 @@ function renderQueryResult(data) {
     <span>Prompt tokens: <strong>${data.prompt_tokens}</strong></span>
     <span>Completion tokens: <strong>${data.completion_tokens}</strong></span>
     <span>Est. Cost: <strong>$${Number(data.estimated_cost_usd || 0).toFixed(6)}</strong></span>
+    ${data.trace_id ? `<span>Trace: <strong>${esc(data.trace_id.slice(0, 12))}</strong></span>` : ""}
   `;
 
   document.getElementById("chunks-list").innerHTML = (data.retrieved_chunks || [])
@@ -359,10 +372,14 @@ async function loadLatestEval() {
 async function runEvaluation() {
   const btn = document.getElementById("run-eval-btn");
   const useJudge = document.getElementById("use-judge-checkbox")?.checked ?? false;
+  const split = document.getElementById("eval-split-select")?.value || "all";
   btn.disabled = true;
-  btn.textContent = "Running 4-Way Benchmark...";
+  btn.textContent = "Running Ablation Suite...";
   try {
-    const res = await apiFetch(`/api/eval/run?use_llm_judge=${useJudge}`, { method: "POST" });
+    const res = await apiFetch(
+      `/api/eval/run?include_extended=true&use_llm_judge=${useJudge}&split=${encodeURIComponent(split)}`,
+      { method: "POST" }
+    );
     const report = await res.json();
     renderAblationReport(report);
   } finally {
@@ -411,8 +428,10 @@ function renderTuningResults(trials) {
         <td>${t.recall_at_k.toFixed(3)}</td>
         <td>${t.mrr_at_k.toFixed(3)}</td>
         <td>${t.context_recall.toFixed(3)}</td>
-        <td>${t.p95_latency_ms.toFixed(1)}</td>
         <td><strong>${t.composite_score.toFixed(4)}</strong></td>
+        <td>${t.held_out_recall_at_k != null ? t.held_out_recall_at_k.toFixed(3) : "-"}</td>
+        <td>${t.held_out_mrr_at_k != null ? t.held_out_mrr_at_k.toFixed(3) : "-"}</td>
+        <td><strong>${t.held_out_composite_score != null ? t.held_out_composite_score.toFixed(4) : "-"}</strong></td>
       </tr>`
     )
     .join("");
@@ -427,10 +446,24 @@ function renderAblationReport(report) {
   if (report.gate_check) {
     gateEl.classList.remove("hidden", "passed", "failed");
     gateEl.classList.add(report.gate_check.passed ? "passed" : "failed");
+    const mrrCiNote = report.gate_check.mrr_diff_vs_dense
+      ? ` | MRR vs dense: ${report.gate_check.mrr_diff_vs_dense.mean >= 0 ? "+" : ""}${report.gate_check.mrr_diff_vs_dense.mean.toFixed(3)} [${report.gate_check.mrr_diff_vs_dense.ci_low.toFixed(3)}..${report.gate_check.mrr_diff_vs_dense.ci_high.toFixed(3)}]`
+      : "";
     if (report.gate_check.passed) {
-      gateEl.textContent = `CI Regression Gate PASSED for ${report.gate_check.checked_strategy} (${report.summaries[0]?.num_cases || 0} golden cases, ${report.embedding_backend} + ${report.reranker_backend}).`;
+      gateEl.textContent = `CI Regression Gate PASSED for ${report.gate_check.checked_strategy} (${report.summaries[0]?.num_cases || 0} answerable cases, split=${report.split || "all"}${mrrCiNote}).`;
     } else {
       gateEl.textContent = `CI Regression Gate FAILED: ${report.gate_check.failures.join(" | ")}`;
+    }
+  }
+
+  const refEl = document.getElementById("refusal-banner");
+  if (refEl) {
+    if (report.refusal_calibration) {
+      const rc = report.refusal_calibration;
+      refEl.classList.remove("hidden");
+      refEl.textContent = `Refusal Calibration (${rc.unanswerable_count} unanswerable / ${rc.answerable_count} answerable): Recommended min_score = ${rc.best_threshold.toFixed(4)} (F1 ${rc.best_f1.toFixed(3)})`;
+    } else {
+      refEl.classList.add("hidden");
     }
   }
 
@@ -462,12 +495,16 @@ function renderAblationReport(report) {
     .join("");
 
   document.querySelector("#ablation-table tbody").innerHTML = report.summaries
-    .map(
-      (s) => `
+    .map((s) => {
+      const rCi = s.confidence_intervals?.recall_at_k;
+      const mCi = s.confidence_intervals?.mrr_at_k;
+      const rCell = rCi ? `${s.recall_at_k.toFixed(3)} <span class="label-muted">(${rCi.ci_low.toFixed(2)}-${rCi.ci_high.toFixed(2)})</span>` : s.recall_at_k.toFixed(3);
+      const mCell = mCi ? `${s.mrr_at_k.toFixed(3)} <span class="label-muted">(${mCi.ci_low.toFixed(2)}-${mCi.ci_high.toFixed(2)})</span>` : s.mrr_at_k.toFixed(3);
+      return `
       <tr>
         <td><code>${esc(s.strategy)}</code></td>
-        <td>${s.recall_at_k.toFixed(3)}</td>
-        <td>${s.mrr_at_k.toFixed(3)}</td>
+        <td>${rCell}</td>
+        <td>${mCell}</td>
         <td>${s.ndcg_at_k.toFixed(3)}</td>
         <td>${s.context_precision.toFixed(3)}</td>
         <td>${s.context_recall.toFixed(3)}</td>
@@ -475,8 +512,8 @@ function renderAblationReport(report) {
         <td>${s.answer_relevance.toFixed(3)}</td>
         <td>${s.p50_latency_ms.toFixed(1)}</td>
         <td>${s.p95_latency_ms.toFixed(1)}</td>
-      </tr>`
-    )
+      </tr>`;
+    })
     .join("");
 
   const targetSum = report.summaries.find((s) => s.strategy === "hybrid_rrf_rerank") || report.summaries[0];
@@ -583,6 +620,42 @@ async function loadCorpus() {
   });
 }
 
+async function submitFeedback(rating) {
+  if (!lastQueryResponse) return;
+  let reason = "";
+  if (rating === "down") {
+    reason = window.prompt("Optional note on why this answer failed (captured as candidate golden case):", "") || "";
+  }
+  const payload = {
+    query: lastQueryResponse.query,
+    answer: lastQueryResponse.answer,
+    strategy: lastQueryResponse.strategy,
+    rating,
+    reason,
+    citations: lastQueryResponse.citations || [],
+    retrieved_doc_ids: (lastQueryResponse.retrieved_chunks || []).map((rc) => rc.chunk.doc_id),
+  };
+  const res = await apiFetch("/api/feedback", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const statusEl = document.getElementById("feedback-status");
+  if (!res.ok) {
+    if (statusEl) statusEl.textContent = `Feedback failed (${res.status})`;
+    return;
+  }
+  const rec = await res.json();
+  if (statusEl) {
+    statusEl.textContent =
+      rating === "down" && rec.candidate_case
+        ? `Saved failure as candidate case ${rec.candidate_case.case_id}`
+        : "Thanks! Feedback saved.";
+  }
+}
+
+document.getElementById("thumb-up-btn")?.addEventListener("click", () => submitFeedback("up"));
+document.getElementById("thumb-down-btn")?.addEventListener("click", () => submitFeedback("down"));
 document.getElementById("run-query-btn").addEventListener("click", runQuery);
 document.getElementById("new-chat-btn")?.addEventListener("click", resetChat);
 document.getElementById("clear-cache-btn").addEventListener("click", clearCache);

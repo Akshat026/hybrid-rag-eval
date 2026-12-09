@@ -1,4 +1,4 @@
-"""Grid-search hyperparameter tuner for chunk size, RRF k, and dense/sparse weights."""
+"""Split-safe grid-search hyperparameter tuner (tunes on 'tune' split, verifies on 'held_out')."""
 
 from __future__ import annotations
 
@@ -16,19 +16,29 @@ from hybrid_rag.retrieval.pipeline import HybridRAGPipeline
 
 
 class TuningTrial(BaseModel):
-    """Result for a single hyperparameter combination."""
+    """Result for a single hyperparameter combination with tune vs held-out generalization metrics."""
 
     chunk_size: int
     chunk_overlap: int
     rrf_k: int
     dense_weight: float
     sparse_weight: float
+    tune_cases: int = 0
+    held_out_cases: int = 0
     recall_at_k: float
     mrr_at_k: float
     context_recall: float
     faithfulness: float
     p95_latency_ms: float
     composite_score: float
+    held_out_recall_at_k: float | None = None
+    held_out_mrr_at_k: float | None = None
+    held_out_context_recall: float | None = None
+    held_out_composite_score: float | None = None
+
+
+def _composite(recall: float, mrr: float, ctx_rec: float, faith: float) -> float:
+    return round(0.35 * recall + 0.35 * mrr + 0.20 * ctx_rec + 0.10 * faith, 4)
 
 
 def sweep_hyperparameters(
@@ -41,7 +51,7 @@ def sweep_hyperparameters(
     max_cases: int | None = None,
     save_path: str | Path | None = None,
 ) -> list[TuningTrial]:
-    """Run an in-memory parameter sweep and return trials sorted by composite_score descending."""
+    """Sweep on the 'tune' split, evaluate on 'held_out', and rank by 'tune' composite_score."""
     cfg = base_settings or Settings(
         embedding_backend="tfidf",
         reranker_backend="lexical",
@@ -50,12 +60,15 @@ def sweep_hyperparameters(
         cache_enabled=False,
     )
     docs = load_corpus_directory(cfg.corpus_dir)
-    cases = [c for c in load_golden_dataset(cfg.golden_dataset_path) if not c.unanswerable]
+    all_answerable = [c for c in load_golden_dataset(cfg.golden_dataset_path) if not c.unanswerable]
+
+    tune_cases = [c for c in all_answerable if c.split == "tune"] or all_answerable
+    held_out_cases = [c for c in all_answerable if c.split == "held_out"]
     if max_cases is not None:
-        cases = cases[:max_cases]
+        tune_cases = tune_cases[:max_cases]
+        held_out_cases = held_out_cases[:max_cases]
 
     trials: list[TuningTrial] = []
-    # Re-use chunks/index across rrf_k & weight pairs for the same chunk_size
     for c_size in chunk_sizes:
         c_overlap = min(cfg.chunk_overlap, max(20, c_size // 5))
         trial_cfg = cfg.model_copy(
@@ -76,14 +89,22 @@ def sweep_hyperparameters(
             pipeline.settings.dense_weight = d_w
             pipeline.settings.sparse_weight = s_w
 
-            summary = evaluate_strategy(pipeline, cases, strategy=strategy, top_k=top_k)
-            composite = round(
-                0.35 * summary.recall_at_k
-                + 0.35 * summary.mrr_at_k
-                + 0.20 * summary.context_recall
-                + 0.10 * summary.faithfulness,
-                4,
+            tune_sum = evaluate_strategy(pipeline, tune_cases, strategy=strategy, top_k=top_k)
+            tune_comp = _composite(
+                tune_sum.recall_at_k,
+                tune_sum.mrr_at_k,
+                tune_sum.context_recall,
+                tune_sum.faithfulness,
             )
+
+            ho_rec = ho_mrr = ho_ctx = ho_comp = None
+            if held_out_cases:
+                ho_sum = evaluate_strategy(pipeline, held_out_cases, strategy=strategy, top_k=top_k)
+                ho_rec = ho_sum.recall_at_k
+                ho_mrr = ho_sum.mrr_at_k
+                ho_ctx = ho_sum.context_recall
+                ho_comp = _composite(ho_rec, ho_mrr, ho_ctx, ho_sum.faithfulness)
+
             trials.append(
                 TuningTrial(
                     chunk_size=c_size,
@@ -91,12 +112,18 @@ def sweep_hyperparameters(
                     rrf_k=rrf_k,
                     dense_weight=d_w,
                     sparse_weight=s_w,
-                    recall_at_k=summary.recall_at_k,
-                    mrr_at_k=summary.mrr_at_k,
-                    context_recall=summary.context_recall,
-                    faithfulness=summary.faithfulness,
-                    p95_latency_ms=summary.p95_latency_ms,
-                    composite_score=composite,
+                    tune_cases=len(tune_cases),
+                    held_out_cases=len(held_out_cases),
+                    recall_at_k=tune_sum.recall_at_k,
+                    mrr_at_k=tune_sum.mrr_at_k,
+                    context_recall=tune_sum.context_recall,
+                    faithfulness=tune_sum.faithfulness,
+                    p95_latency_ms=tune_sum.p95_latency_ms,
+                    composite_score=tune_comp,
+                    held_out_recall_at_k=ho_rec,
+                    held_out_mrr_at_k=ho_mrr,
+                    held_out_context_recall=ho_ctx,
+                    held_out_composite_score=ho_comp,
                 )
             )
 

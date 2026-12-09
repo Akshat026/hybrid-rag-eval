@@ -9,15 +9,16 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from hybrid_rag.cache import RateLimiter, SessionStore
+from hybrid_rag.cache import FeedbackStore, FeedbackSubmission, RateLimiter, SessionStore
 from hybrid_rag.config import Settings
-from hybrid_rag.evaluation import run_ablation_suite, sweep_hyperparameters
+from hybrid_rag.evaluation import ALL_STRATEGIES, CORE_STRATEGIES, run_ablation_suite, sweep_hyperparameters
 from hybrid_rag.ingestion import load_document_from_bytes
 from hybrid_rag.ingestion.loader import _extract_markdown_metadata
 from hybrid_rag.models import AblationReport, Document, QueryRequest, QueryResponse
@@ -62,6 +63,7 @@ def create_app(
     cfg = settings or Settings()
     session_store = SessionStore(db_path=cfg.sessions_db_path, max_history_turns=cfg.max_history_turns)
     rate_limiter = RateLimiter(db_path=cfg.rate_limit_db_path, rpm=cfg.rate_limit_rpm)
+    feedback_store = FeedbackStore(db_path=cfg.feedback_db_path)
     metrics = MetricsRegistry()
     logger = get_logger()
     ingest_jobs: dict[str, dict[str, object]] = {}
@@ -76,6 +78,7 @@ def create_app(
         finally:
             session_store.close()
             rate_limiter.close()
+            feedback_store.close()
 
     application = FastAPI(
         title="HybridRAG-Eval API",
@@ -168,7 +171,41 @@ def create_app(
             "rate_limit_rpm": cfg.rate_limit_rpm,
             "indexed_chunks": rag.vector_store.count(),
             "cache": rag.cache.stats() if rag.cache else None,
+            "cost_summary": metrics.cost_summary(),
+            "feedback": feedback_store.summary(),
         }
+
+    @application.get("/api/traces", dependencies=[Depends(_require_api_key)])
+    async def get_traces(limit: int = 25) -> dict:
+        return {
+            "cost_summary": metrics.cost_summary(),
+            "traces": metrics.recent_traces(limit=limit),
+        }
+
+    @application.post(
+        "/api/feedback",
+        dependencies=[Depends(_require_api_key), Depends(_check_rate_limit)],
+    )
+    async def submit_feedback(sub: FeedbackSubmission) -> dict:
+        rec = feedback_store.record_feedback(sub)
+        return rec.model_dump()
+
+    @application.get("/api/feedback", dependencies=[Depends(_require_api_key)])
+    async def list_feedback(rating: Literal["up", "down"] | None = None, limit: int = 100) -> dict:
+        records = feedback_store.list_feedback(rating=rating, limit=limit)
+        return {
+            "summary": feedback_store.summary(),
+            "records": [r.model_dump() for r in records],
+            "candidates": [r.candidate_case.model_dump() for r in records if r.candidate_case is not None],
+        }
+
+    @application.post("/api/feedback/{feedback_id}/promote", dependencies=[Depends(_require_api_key)])
+    async def promote_feedback(feedback_id: str) -> dict:
+        rag = _get_pipeline()
+        promoted = feedback_store.promote_to_golden(feedback_id, rag.settings.golden_dataset_path)
+        if promoted is None:
+            raise HTTPException(status_code=404, detail=f"Feedback candidate '{feedback_id}' not found.")
+        return {"promoted": True, "case": promoted.model_dump()}
 
     @application.get("/metrics", include_in_schema=False)
     async def prometheus_metrics() -> PlainTextResponse:
@@ -295,10 +332,13 @@ def create_app(
         else:
             raise HTTPException(status_code=400, detail="Provide either a file upload or raw_text.")
 
-        added_chunks = await asyncio.to_thread(rag.ingest_documents, docs, False)
+        added_chunks = await asyncio.to_thread(rag.ingest_documents, docs, False, True)
         return {
             "ingested_documents": [d.doc_id for d in docs],
             "chunks_added": added_chunks,
+            "skipped_unchanged": rag.last_ingest_stats.get("skipped_unchanged", 0),
+            "sanitized_docs": rag.last_ingest_stats.get("sanitized_docs", 0),
+            "injection_flagged_docs": rag.last_ingest_stats.get("injection_flagged_docs", []),
             "total_chunks": rag.vector_store.count(),
         }
 
@@ -325,8 +365,10 @@ def create_app(
 
         async def _run_job() -> None:
             try:
-                added = await asyncio.to_thread(rag.ingest_documents, docs, False)
+                added = await asyncio.to_thread(rag.ingest_documents, docs, False, True)
                 ingest_jobs[job_id]["chunks_added"] = added
+                ingest_jobs[job_id]["skipped_unchanged"] = rag.last_ingest_stats.get("skipped_unchanged", 0)
+                ingest_jobs[job_id]["sanitized_docs"] = rag.last_ingest_stats.get("sanitized_docs", 0)
                 ingest_jobs[job_id]["status"] = "completed"
             except Exception as exc:  # pragma: no cover
                 ingest_jobs[job_id]["status"] = "failed"
@@ -359,16 +401,23 @@ def create_app(
         response_model=AblationReport,
         dependencies=[Depends(_require_api_key)],
     )
-    async def run_eval(top_k: int = 5, use_llm_judge: bool = False) -> AblationReport:
+    async def run_eval(
+        top_k: int = 5,
+        use_llm_judge: bool = False,
+        split: Literal["all", "tune", "held_out"] = "all",
+        include_extended: bool = False,
+    ) -> AblationReport:
         rag = _get_pipeline()
+        strats = ALL_STRATEGIES if include_extended else CORE_STRATEGIES
         return await asyncio.to_thread(
             run_ablation_suite,
             rag,
             None,
-            ("dense_only", "sparse_only", "hybrid_rrf", "hybrid_rrf_rerank"),
+            strats,
             top_k,
             True,
             use_llm_judge,
+            split,
         )
 
     @application.get("/api/eval/latest", dependencies=[Depends(_require_api_key)])

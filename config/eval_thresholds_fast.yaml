@@ -14,3 +14,4 @@ thresholds:
   max_avg_cost_usd: 0.01
 
 require_hybrid_beats_dense_mrr: true
+require_statistically_significant_regression: true

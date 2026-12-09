@@ -12,8 +12,11 @@ data/qdrant_cache_db/
 data/semantic_cache.db*
 data/sessions.db*
 data/rate_limits.db*
+data/feedback.db*
+data/doc_hashes.json
 data/bm25_index.pkl
 data/bm25_index.json
 data/sparse_fts5.db*
 reports/*.json
+reports/**/*.json
 !reports/baseline_ablation.json

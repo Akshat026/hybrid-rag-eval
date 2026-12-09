@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -30,6 +31,7 @@ class SemanticCache:
         self.max_entries = max_entries
         self._hits = 0
         self._misses = 0
+        self._lock = threading.Lock()
 
         if self.db_path != ":memory:":
             Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -45,6 +47,7 @@ class SemanticCache:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 namespace TEXT NOT NULL DEFAULT 'default',
                 filters_key TEXT NOT NULL DEFAULT '',
+                doc_ids_json TEXT NOT NULL DEFAULT '[]',
                 query TEXT NOT NULL,
                 strategy TEXT NOT NULL,
                 top_k INTEGER NOT NULL,
@@ -59,6 +62,8 @@ class SemanticCache:
             self._conn.execute("ALTER TABLE semantic_cache ADD COLUMN namespace TEXT NOT NULL DEFAULT 'default'")
         if "filters_key" not in cols:
             self._conn.execute("ALTER TABLE semantic_cache ADD COLUMN filters_key TEXT NOT NULL DEFAULT ''")
+        if "doc_ids_json" not in cols:
+            self._conn.execute("ALTER TABLE semantic_cache ADD COLUMN doc_ids_json TEXT NOT NULL DEFAULT '[]'")
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_cache_lookup ON semantic_cache(namespace, strategy, top_k, filters_key)"
         )
@@ -111,22 +116,25 @@ class SemanticCache:
         filters: dict[str, str | list[str]] | None = None,
     ) -> tuple[QueryResponse, float] | None:
         """Return cached QueryResponse and similarity score if >= threshold."""
-        self._prune_expired()
         ns = namespace or self.namespace
         f_key = self._filters_key(filters)
-        rows = self._conn.execute(
-            "SELECT embedding_json, response_json FROM semantic_cache WHERE namespace = ? AND strategy = ? AND top_k = ? AND filters_key = ?",
-            (ns, strategy, top_k, f_key),
-        ).fetchall()
+        with self._lock:
+            self._prune_expired()
+            rows = self._conn.execute(
+                "SELECT embedding_json, response_json FROM semantic_cache WHERE namespace = ? AND strategy = ? AND top_k = ? AND filters_key = ?",
+                (ns, strategy, top_k, f_key),
+            ).fetchall()
 
         if not rows:
-            self._misses += 1
+            with self._lock:
+                self._misses += 1
             return None
 
         q = np.asarray(query_vector, dtype=np.float32)
         q_norm = float(np.linalg.norm(q))
         if q_norm == 0.0:
-            self._misses += 1
+            with self._lock:
+                self._misses += 1
             return None
         q = q / q_norm
 
@@ -144,11 +152,13 @@ class SemanticCache:
                 best_payload = resp_json
 
         if best_payload is not None and best_sim >= self.similarity_threshold:
-            self._hits += 1
+            with self._lock:
+                self._hits += 1
             cached = QueryResponse.model_validate_json(best_payload)
             return cached, round(best_sim, 4)
 
-        self._misses += 1
+        with self._lock:
+            self._misses += 1
         return None
 
     def store(
@@ -162,51 +172,75 @@ class SemanticCache:
         filters: dict[str, str | list[str]] | None = None,
     ) -> None:
         """Persist a query embedding and its response."""
-        self._prune_expired()
         ns = namespace or self.namespace
         f_key = self._filters_key(filters)
-        self._conn.execute(
-            """
-            INSERT INTO semantic_cache (namespace, filters_key, query, strategy, top_k, embedding_json, response_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                ns,
-                f_key,
-                query,
-                strategy,
-                top_k,
-                json.dumps(query_vector),
-                response.model_dump_json(),
-                time.time(),
-            ),
-        )
-        self._conn.commit()
-        self._enforce_max_entries()
+        doc_ids = sorted({rc.chunk.doc_id for rc in response.retrieved_chunks})
+        with self._lock:
+            self._prune_expired()
+            self._conn.execute(
+                """
+                INSERT INTO semantic_cache (namespace, filters_key, doc_ids_json, query, strategy, top_k, embedding_json, response_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ns,
+                    f_key,
+                    json.dumps(doc_ids),
+                    query,
+                    strategy,
+                    top_k,
+                    json.dumps(query_vector),
+                    response.model_dump_json(),
+                    time.time(),
+                ),
+            )
+            self._conn.commit()
+            self._enforce_max_entries()
+
+    def invalidate_by_doc_id(self, doc_id: str, include_empty: bool = False) -> int:
+        """Delete cached entries whose retrieved chunks reference doc_id."""
+        with self._lock:
+            rows = self._conn.execute("SELECT id, doc_ids_json, response_json FROM semantic_cache").fetchall()
+            to_delete: list[tuple[int,]] = []
+            for row_id, doc_ids_json, resp_json in rows:
+                try:
+                    doc_ids = set(json.loads(doc_ids_json or "[]"))
+                except json.JSONDecodeError:
+                    doc_ids = set()
+                if doc_id in doc_ids or f'"{doc_id}"' in resp_json or (include_empty and not doc_ids):
+                    to_delete.append((int(row_id),))
+            if not to_delete:
+                return 0
+            self._conn.executemany("DELETE FROM semantic_cache WHERE id = ?", to_delete)
+            self._conn.commit()
+            return len(to_delete)
 
     def clear(self) -> int:
         """Remove all cached entries and return deleted count."""
-        cur = self._conn.execute("DELETE FROM semantic_cache")
-        self._conn.commit()
-        self._hits = 0
-        self._misses = 0
-        return int(cur.rowcount or 0)
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM semantic_cache")
+            self._conn.commit()
+            self._hits = 0
+            self._misses = 0
+            return int(cur.rowcount or 0)
 
     def stats(self) -> dict[str, int | float | str]:
-        self._prune_expired()
-        row = self._conn.execute("SELECT COUNT(*) FROM semantic_cache").fetchone()
-        entries = int(row[0]) if row else 0
-        total = self._hits + self._misses
-        return {
-            "entries": entries,
-            "hits": self._hits,
-            "misses": self._misses,
-            "hit_rate": round(self._hits / total, 4) if total > 0 else 0.0,
-            "namespace": self.namespace,
-        }
+        with self._lock:
+            self._prune_expired()
+            row = self._conn.execute("SELECT COUNT(*) FROM semantic_cache").fetchone()
+            entries = int(row[0]) if row else 0
+            total = self._hits + self._misses
+            return {
+                "entries": entries,
+                "hits": self._hits,
+                "misses": self._misses,
+                "hit_rate": round(self._hits / total, 4) if total > 0 else 0.0,
+                "namespace": self.namespace,
+            }
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            self._conn.close()
 
 
 class QdrantSemanticCache:
@@ -326,6 +360,7 @@ class QdrantSemanticCache:
     ) -> None:
         ns = namespace or self.namespace
         f_key = self._filters_key(filters)
+        doc_ids = sorted({rc.chunk.doc_id for rc in response.retrieved_chunks})
         self.client.upsert(
             collection_name=self.collection_name,
             points=[
@@ -335,6 +370,7 @@ class QdrantSemanticCache:
                     payload={
                         "namespace": ns,
                         "filters_key": f_key,
+                        "doc_ids": doc_ids,
                         "query": query,
                         "strategy": strategy,
                         "top_k": top_k,
@@ -344,6 +380,20 @@ class QdrantSemanticCache:
                 )
             ],
         )
+
+    def invalidate_by_doc_id(self, doc_id: str) -> int:
+        """Delete cached points referencing doc_id and return estimated removed count."""
+        before = int(self.client.get_collection(self.collection_name).points_count or 0)
+        self.client.delete(
+            collection_name=self.collection_name,
+            points_selector=self._qm.FilterSelector(
+                filter=self._qm.Filter(
+                    must=[self._qm.FieldCondition(key="doc_ids", match=self._qm.MatchValue(value=doc_id))]
+                )
+            ),
+        )
+        after = int(self.client.get_collection(self.collection_name).points_count or 0)
+        return max(0, before - after)
 
     def clear(self) -> int:
         entries = int(self.client.get_collection(self.collection_name).points_count or 0)

@@ -65,6 +65,13 @@ class Settings(BaseSettings):
     sparse_weight: float = 1.0
     query_expansion_enabled: bool = True
     min_relevance_score: float | None = None
+    mmr_lambda: float = 0.70
+    mmr_dedup_threshold: float = 0.92
+    parent_max_chars: int = 1800
+    entailment_check_enabled: bool = True
+    entailment_backend: Literal["lexical", "nli"] = "lexical"
+    entailment_nli_model: str = "cross-encoder/nli-deberta-v3-small"
+    entailment_threshold: float = 0.45
 
     # Corpus & Eval defaults
     corpus_dir: str = str(PROJECT_ROOT / "data" / "corpus")
@@ -79,6 +86,9 @@ class Settings(BaseSettings):
     rate_limit_rpm: int = 0
     rate_limit_db_path: str = str(PROJECT_ROOT / "data" / "rate_limits.db")
     sessions_db_path: str = str(PROJECT_ROOT / "data" / "sessions.db")
+    feedback_db_path: str = str(PROJECT_ROOT / "data" / "feedback.db")
+    doc_hashes_path: str = str(PROJECT_ROOT / "data" / "doc_hashes.json")
+    sanitize_ingested_docs: bool = True
     max_history_turns: int = 6
     json_logs: bool = False
 

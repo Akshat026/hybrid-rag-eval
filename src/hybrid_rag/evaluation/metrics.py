@@ -107,6 +107,57 @@ def section_hit_at_k(chunks: list[RetrievedChunk], expected_sections: list[str],
     return round(hits / len(expected_sections), 4)
 
 
+def bootstrap_ci(
+    values: list[float],
+    n_boot: int = 1000,
+    alpha: float = 0.05,
+    seed: int = 42,
+) -> tuple[float, float, float]:
+    """Compute (mean, ci_low, ci_high) using deterministic percentile bootstrap."""
+    if not values:
+        return 0.0, 0.0, 0.0
+    arr = np.asarray(values, dtype=np.float64)
+    mean = float(np.mean(arr))
+    if len(arr) == 1:
+        val = round(mean, 4)
+        return val, val, val
+
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, len(arr), size=(n_boot, len(arr)))
+    boot_means = arr[idx].mean(axis=1)
+    low = float(np.percentile(boot_means, 100 * (alpha / 2)))
+    high = float(np.percentile(boot_means, 100 * (1 - alpha / 2)))
+    return round(mean, 4), round(low, 4), round(high, 4)
+
+
+def paired_bootstrap_diff(
+    candidate_values: list[float],
+    baseline_values: list[float],
+    n_boot: int = 1000,
+    alpha: float = 0.05,
+    seed: int = 42,
+) -> tuple[float, float, float, float]:
+    """Paired bootstrap test for (candidate - baseline): returns (mean_diff, ci_low, ci_high, p_value_regression)."""
+    n = min(len(candidate_values), len(baseline_values))
+    if n == 0:
+        return 0.0, 0.0, 0.0, 1.0
+    diffs = np.asarray(candidate_values[:n], dtype=np.float64) - np.asarray(baseline_values[:n], dtype=np.float64)
+    mean_diff = float(np.mean(diffs))
+    if n == 1:
+        p_val = 1.0 if mean_diff >= 0 else 0.0
+        d = round(mean_diff, 4)
+        return d, d, d, p_val
+
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, n, size=(n_boot, n))
+    boot_diffs = diffs[idx].mean(axis=1)
+    low = float(np.percentile(boot_diffs, 100 * (alpha / 2)))
+    high = float(np.percentile(boot_diffs, 100 * (1 - alpha / 2)))
+    # Fraction of bootstrap samples where candidate >= baseline (small => candidate significantly worse)
+    p_non_negative = float(np.mean(boot_diffs >= 0.0))
+    return round(mean_diff, 4), round(low, 4), round(high, 4), round(p_non_negative, 4)
+
+
 def _cosine(a: list[float], b: list[float]) -> float:
     va = np.asarray(a, dtype=np.float32)
     vb = np.asarray(b, dtype=np.float32)

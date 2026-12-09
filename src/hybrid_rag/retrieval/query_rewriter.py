@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from hybrid_rag.models import ChatTurn
 from hybrid_rag.retrieval.sparse import tokenize_technical
+
+if TYPE_CHECKING:
+    from hybrid_rag.generation.llm import LLMProvider
 
 _FOLLOWUP_CUES = frozenset({
     "it", "its", "that", "this", "these", "those", "they", "them",
@@ -85,3 +90,102 @@ def expand_technical_query(query: str) -> str:
     if not additions:
         return query
     return f"{query} {' '.join(additions)}"
+
+
+_SCOPE_ROUTES: tuple[tuple[tuple[str, ...], str | list[str]], ...] = (
+    (("postgresql", "postgres", "pgbouncer", "40p01", "pg_locks", "pg_stat_activity", "autovacuum", "relfrozenxid", "wal"), "PostgreSQL"),
+    (("redis", "allkeys-lru", "allkeys-lfu", "noeviction", "singleflight", "stampede"), "Redis"),
+    (("fastapi", "uvicorn", "gunicorn", "asyncsession", "pool_pre_ping", "threadpool"), "FastAPI"),
+    (("canary", "argo", "rollouts", "expand-and-contract"), "Argo Rollouts"),
+    (("prometheus", "burn rate", "opentelemetry", "trace_id", "span_id", "cardinality"), "RAG API"),
+    (("sev-1", "sev-2", "incident commander", "postmortem", "blameless"), "Tier-0"),
+    (("kubernetes", "crashloopbackoff", "oomkilled", "137", "sigkill", "livenessprobe", "startupprobe", "coredns", "ndots", "ingress-nginx", "alb", "kubectl"), ["Kubernetes", "CoreDNS", "Ingress"]),
+)
+
+_HYDE_DOMAIN_HINTS: dict[str, str] = {
+    "PostgreSQL": "Inspect pg_stat_activity with pg_blocking_pids(pid) and pg_locks; configure PgBouncer transaction pooling, max_standby_streaming_delay, hot_standby_feedback, and per-table autovacuum_freeze_max_age.",
+    "Redis": "Avoid O(N) KEYS * and switch to SCAN; set maxmemory-policy allkeys-lru or noeviction and add +/- 15% TTL jitter with mutex or singleflight protection against thundering herds.",
+    "FastAPI": "Avoid blocking calls inside async def; offload sync I/O via asyncio.to_thread, size 1 Uvicorn worker under HPA, and manage AsyncSession with yield, pool_pre_ping=True, and --timeout-keep-alive 75.",
+    "Argo Rollouts": "Step canary rollouts through 5%, 25%, 50%, 100%, abort if 5xx > 1% or p99 >30%, run kubectl argo rollouts abort and undo, and apply expand-and-contract DDL migrations.",
+    "RAG API": "Monitor 30-day SLO multi-window burn rate (1h > 14.4 and 5m > 14.4), bound Prometheus label cardinality, and propagate OpenTelemetry trace_id and span_id into JSON logs.",
+    "Tier-0": "For SEV-1 incidents acknowledge within 5 minutes, separate Incident Commander, Communications Lead, and Operations Lead, send updates within 15 minutes, and finish blameless postmortems in 48 business hours.",
+    "Kubernetes": "Check kubectl describe pod for Exit Code 137 OOMKilled and limits.memory, inspect kubectl logs --previous, guard slow startup with startupProbe, and mitigate Alpine musl CoreDNS delays using ndots:2 and single-request-reopen.",
+}
+
+
+def infer_metadata_filters(query: str) -> dict[str, str | list[str]] | None:
+    """Infer a service_scope__contains metadata filter when the query targets one clear domain."""
+    q_low = query.lower()
+    q_tokens = set(tokenize_technical(query))
+    matched_scopes: list[str | list[str]] = []
+
+    for keywords, scope in _SCOPE_ROUTES:
+        if any((kw in q_tokens or kw in q_low) for kw in keywords):
+            matched_scopes.append(scope)
+
+    # Multi-hop or cross-service queries spanning >=2 domains should remain unfiltered
+    if len(matched_scopes) != 1:
+        return None
+    return {"service_scope__contains": matched_scopes[0]}
+
+
+def generate_multi_queries(query: str, max_variants: int = 3) -> list[str]:
+    """Generate complementary technical query reformulations for multi-query retrieval."""
+    cleaned = query.strip()
+    if not cleaned:
+        return []
+
+    tokens = tokenize_technical(cleaned)
+    core_terms = [t for t in tokens if t not in _FILLER_TOKENS]
+    expanded = expand_technical_query(cleaned)
+
+    candidates = [
+        cleaned,
+        expanded,
+        f"{' '.join(core_terms[:10])} root cause troubleshooting command".strip(),
+        f"{' '.join(core_terms[:10])} configuration threshold runbook".strip(),
+    ]
+    unique: list[str] = []
+    seen: set[str] = set()
+    for item in candidates:
+        norm = " ".join(item.lower().split())
+        if norm and norm not in seen:
+            seen.add(norm)
+            unique.append(item)
+            if len(unique) >= max_variants:
+                break
+    return unique
+
+
+def generate_hypothetical_passage(query: str, llm: LLMProvider | None = None) -> str:
+    """Produce a HyDE hypothetical runbook passage (via generative LLM if non-mock, else deterministic synthesis)."""
+    if llm is not None and type(llm).__name__ != "GroundedMockLLM":
+        hyde_prompt = (
+            "Write one concise 3-sentence SRE engineering runbook excerpt that directly answers this question. "
+            "Include concrete technical terms, commands, or failure modes without meta commentary.\n\n"
+            f"Question: {query}"
+        )
+        try:
+            gen = llm.generate(hyde_prompt, [])
+            if gen.answer and len(gen.answer.strip()) >= 30:
+                return gen.answer.strip()
+        except Exception:
+            pass
+
+    q_low = query.lower()
+    q_tokens = set(tokenize_technical(query))
+    hints: list[str] = []
+    for keywords, scope in _SCOPE_ROUTES:
+        if any((kw in q_tokens or kw in q_low) for kw in keywords):
+            key = scope[0] if isinstance(scope, list) else scope
+            hint = _HYDE_DOMAIN_HINTS.get(key)
+            if hint and hint not in hints:
+                hints.append(hint)
+
+    expanded = expand_technical_query(query)
+    if hints:
+        return f"Production Runbook Guidance for {expanded}. " + " ".join(hints[:2])
+    return (
+        f"Engineering Runbook Reference: {expanded}. Diagnose root cause via telemetry, "
+        "verify configuration limits, apply mitigation steps, and confirm recovery within SLO targets."
+    )

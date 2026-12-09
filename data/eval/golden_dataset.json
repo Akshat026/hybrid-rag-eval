@@ -1,214 +1,2777 @@
 [
   {
     "case_id": "eval-01",
-    "category": "exact_error_code",
     "query": "What causes Exit Code 137 OOMKilled in Kubernetes pods and how does tmpfs affect cgroup v2 memory?",
-    "expected_doc_ids": ["k8s-pod-crashloop"],
-    "expected_keywords": ["137", "oomkilled", "sigkill", "limits.memory", "tmpfs", "cgroup"],
-    "expected_sections": ["Exit Code Reference Table", "Remediating OOMKilled"],
-    "reference_answer": "Exit Code 137 means the Linux kernel OOM killer sent SIGKILL because container RSS plus page cache exceeded resources.limits.memory, and cgroup v2 accounting includes tmpfs mounts such as /dev/shm and memory-backed emptyDir."
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "137",
+      "oomkilled",
+      "sigkill",
+      "limits.memory",
+      "tmpfs",
+      "cgroup"
+    ],
+    "reference_answer": "Exit Code 137 means the Linux kernel OOM killer sent SIGKILL because container RSS plus page cache exceeded resources.limits.memory, and cgroup v2 accounting includes tmpfs mounts such as /dev/shm and memory-backed emptyDir.",
+    "expected_sections": [
+      "Exit Code Reference Table",
+      "Remediating OOMKilled"
+    ],
+    "unanswerable": false,
+    "split": "tune"
   },
   {
     "case_id": "eval-02",
-    "category": "procedural",
     "query": "How should livenessProbe, readinessProbe, and startupProbe be configured to prevent cascading restarts?",
-    "expected_doc_ids": ["k8s-pod-crashloop"],
-    "expected_keywords": ["startupprobe", "livenessprobe", "readinessprobe", "postgres", "endpoints"],
-    "reference_answer": "Use startupProbe for slow-booting containers, point livenessProbe to a lightweight /health/live check that avoids external dependencies like Postgres or Redis, and use readinessProbe to remove pods from Service Endpoints without restarting them."
+    "category": "procedural",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "startupprobe",
+      "livenessprobe",
+      "readinessprobe",
+      "postgres",
+      "endpoints"
+    ],
+    "reference_answer": "Use startupProbe for slow-booting containers, point livenessProbe to a lightweight /health/live check that avoids external dependencies like Postgres or Redis, and use readinessProbe to remove pods from Service Endpoints without restarting them.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "held_out"
   },
   {
     "case_id": "eval-03",
-    "category": "exact_error_code",
     "query": "What does Exit Code 143 indicate during Kubernetes rolling updates?",
-    "expected_doc_ids": ["k8s-pod-crashloop"],
-    "expected_keywords": ["143", "sigterm", "terminationgraceperiodseconds", "30s"],
-    "reference_answer": "Exit Code 143 indicates graceful SIGTERM termination, commonly triggered when terminationGracePeriodSeconds expires during rolling updates or node drains, or when livenessProbe repeatedly fails."
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "143",
+      "sigterm",
+      "terminationgraceperiodseconds",
+      "30s"
+    ],
+    "reference_answer": "Exit Code 143 indicates graceful SIGTERM termination, commonly triggered when terminationGracePeriodSeconds expires during rolling updates or node drains, or when livenessProbe repeatedly fails.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "tune"
   },
   {
     "case_id": "eval-04",
-    "category": "exact_error_code",
     "query": "How do you fix HTTP 502 Bad Gateway caused by keep-alive race conditions behind an ALB?",
-    "expected_doc_ids": ["k8s-ingress-dns"],
-    "expected_keywords": ["502", "keep-alive", "timeout-keep-alive", "65", "60s", "prestop"],
-    "reference_answer": "Configure the upstream server keep-alive timeout strictly higher than the load balancer idle timeout, such as Uvicorn --timeout-keep-alive 65 when ALB idle timeout is 60s, and add a preStop sleep hook during rolling deployments."
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "k8s-ingress-dns"
+    ],
+    "expected_keywords": [
+      "502",
+      "keep-alive",
+      "timeout-keep-alive",
+      "65",
+      "60s",
+      "prestop"
+    ],
+    "reference_answer": "Configure the upstream server keep-alive timeout strictly higher than the load balancer idle timeout, such as Uvicorn --timeout-keep-alive 65 when ALB idle timeout is 60s, and add a preStop sleep hook during rolling deployments.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "held_out"
   },
   {
     "case_id": "eval-05",
-    "category": "exact_error_code",
     "query": "Why does CoreDNS ndots:5 cause extra DNS lookups for external domains and how do you fix it?",
-    "expected_doc_ids": ["k8s-ingress-dns"],
-    "expected_keywords": ["ndots:5", "ndots", "dnsconfig", "nodelocal", "169.254.20.10"],
-    "expected_sections": ["CoreDNS Latency"],
-    "reference_answer": "With ndots:5, external FQDNs with fewer than five dots trigger 4 to 5 search-domain lookups before resolving externally; mitigate by setting ndots to 2 in dnsConfig, appending a trailing dot, or deploying NodeLocal DNSCache."
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "k8s-ingress-dns"
+    ],
+    "expected_keywords": [
+      "ndots:5",
+      "ndots",
+      "dnsconfig",
+      "nodelocal",
+      "169.254.20.10"
+    ],
+    "reference_answer": "With ndots:5, external FQDNs with fewer than five dots trigger 4 to 5 search-domain lookups before resolving externally; mitigate by setting ndots to 2 in dnsConfig, appending a trailing dot, or deploying NodeLocal DNSCache.",
+    "expected_sections": [
+      "CoreDNS Latency"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
   },
   {
     "case_id": "eval-06",
-    "category": "conceptual",
     "query": "What is the difference between HTTP 502 Bad Gateway and HTTP 504 Gateway Timeout at NGINX Ingress?",
-    "expected_doc_ids": ["k8s-ingress-dns"],
-    "expected_keywords": ["502", "504", "prematurely", "proxy-read-timeout", "60s"],
-    "reference_answer": "HTTP 502 means the upstream pod closed the TCP connection prematurely or sent a malformed response, whereas HTTP 504 means the upstream accepted the connection but did not send headers within proxy-read-timeout."
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "k8s-ingress-dns"
+    ],
+    "expected_keywords": [
+      "502",
+      "504",
+      "prematurely",
+      "proxy-read-timeout",
+      "60s"
+    ],
+    "reference_answer": "HTTP 502 means the upstream pod closed the TCP connection prematurely or sent a malformed response, whereas HTTP 504 means the upstream accepted the connection but did not send headers within proxy-read-timeout.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "tune"
   },
   {
     "case_id": "eval-07",
-    "category": "conceptual",
     "query": "Why should you avoid calling requests.get or synchronous psycopg2 inside a FastAPI async def route?",
-    "expected_doc_ids": ["fastapi-production-guide"],
-    "expected_keywords": ["event loop", "async def", "asyncio.to_thread", "threadpool", "lifespan"],
-    "reference_answer": "Synchronous blocking I/O inside an async def endpoint blocks the single-threaded asyncio event loop and freezes concurrent requests; use plain def, asyncio.to_thread, or a shared httpx.AsyncClient initialized in lifespan."
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "fastapi-production-guide"
+    ],
+    "expected_keywords": [
+      "event loop",
+      "async def",
+      "asyncio.to_thread",
+      "threadpool",
+      "lifespan"
+    ],
+    "reference_answer": "Synchronous blocking I/O inside an async def endpoint blocks the single-threaded asyncio event loop and freezes concurrent requests; use plain def, asyncio.to_thread, or a shared httpx.AsyncClient initialized in lifespan.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "held_out"
   },
   {
     "case_id": "eval-08",
-    "category": "exact_error_code",
     "query": "How do you prevent SQLAlchemy TimeoutError QueuePool limit reached when calling external LLM APIs?",
-    "expected_doc_ids": ["fastapi-production-guide"],
-    "expected_keywords": ["queuepool", "transaction", "pool_pre_ping", "pool_recycle", "pgbouncer"],
-    "reference_answer": "Never hold an open database transaction during an external LLM call; close the session before the API call, enable pool_pre_ping=True and pool_recycle=1800, and keep total worker pool connections within 80 percent of max_connections."
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "fastapi-production-guide"
+    ],
+    "expected_keywords": [
+      "queuepool",
+      "transaction",
+      "pool_pre_ping",
+      "pool_recycle",
+      "pgbouncer"
+    ],
+    "reference_answer": "Never hold an open database transaction during an external LLM call; close the session before the API call, enable pool_pre_ping=True and pool_recycle=1800, and keep total worker pool connections within 80 percent of max_connections.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "tune"
   },
   {
     "case_id": "eval-09",
-    "category": "procedural",
     "query": "What headers and keepalive practices prevent proxy buffering on FastAPI SSE LLM streams?",
-    "expected_doc_ids": ["fastapi-production-guide"],
-    "expected_keywords": ["x-accel-buffering", "keepalive", "streamingresponse", "15 seconds"],
-    "reference_answer": "Return the X-Accel-Buffering: no header on StreamingResponse and send periodic SSE keepalive comments every 15 seconds so proxies do not buffer or drop idle streams."
+    "category": "procedural",
+    "expected_doc_ids": [
+      "fastapi-production-guide"
+    ],
+    "expected_keywords": [
+      "x-accel-buffering",
+      "keepalive",
+      "streamingresponse",
+      "15 seconds"
+    ],
+    "reference_answer": "Return the X-Accel-Buffering: no header on StreamingResponse and send periodic SSE keepalive comments every 15 seconds so proxies do not buffer or drop idle streams.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "held_out"
   },
   {
     "case_id": "eval-10",
-    "category": "exact_error_code",
     "query": "How do you triage and prevent PostgreSQL deadlocks with SQLSTATE 40P01?",
-    "expected_doc_ids": ["postgres-replication-deadlocks"],
-    "expected_keywords": ["40p01", "pg_stat_activity", "log_lock_waits", "ascending", "backoff"],
-    "reference_answer": "Inspect pg_stat_activity with log_lock_waits enabled, enforce deterministic ascending primary-key lock ordering before SELECT FOR UPDATE or batch updates, keep transactions short, and retry 40P01 with exponential backoff."
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "postgres-replication-deadlocks"
+    ],
+    "expected_keywords": [
+      "40p01",
+      "pg_stat_activity",
+      "log_lock_waits",
+      "ascending",
+      "backoff"
+    ],
+    "reference_answer": "Inspect pg_stat_activity with log_lock_waits enabled, enforce deterministic ascending primary-key lock ordering before SELECT FOR UPDATE or batch updates, keep transactions short, and retry 40P01 with exponential backoff.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "held_out"
   },
   {
     "case_id": "eval-11",
-    "category": "procedural",
     "query": "How can you measure PostgreSQL read-replica WAL replay lag and reduce recovery conflicts?",
-    "expected_doc_ids": ["postgres-replication-deadlocks"],
-    "expected_keywords": ["pg_stat_replication", "pg_wal_lsn_diff", "replay_lag", "5,000", "hot_standby_feedback"],
-    "reference_answer": "Query pg_stat_replication using pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn), batch large primary writes into 5,000 to 10,000 row chunks, and review long replica queries or hot_standby_feedback."
+    "category": "procedural",
+    "expected_doc_ids": [
+      "postgres-replication-deadlocks"
+    ],
+    "expected_keywords": [
+      "pg_stat_replication",
+      "pg_wal_lsn_diff",
+      "replay_lag",
+      "5,000",
+      "hot_standby_feedback"
+    ],
+    "reference_answer": "Query pg_stat_replication using pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn), batch large primary writes into 5,000 to 10,000 row chunks, and review long replica queries or hot_standby_feedback.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "tune"
   },
   {
     "case_id": "eval-12",
-    "category": "conceptual",
     "query": "Why do idle in transaction sessions cause PostgreSQL autovacuum bloat?",
-    "expected_doc_ids": ["postgres-replication-deadlocks"],
-    "expected_keywords": ["idle in transaction", "xmin", "autovacuum", "60s", "0.02"],
-    "reference_answer": "Long-lived idle in transaction sessions pin the xmin horizon so autovacuum cannot reclaim dead tuples; enforce idle_in_transaction_session_timeout = '60s' and lower autovacuum_vacuum_scale_factor to 0.02 on high-churn tables."
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "postgres-replication-deadlocks"
+    ],
+    "expected_keywords": [
+      "idle in transaction",
+      "xmin",
+      "autovacuum",
+      "60s",
+      "0.02"
+    ],
+    "reference_answer": "Long-lived idle in transaction sessions pin the xmin horizon so autovacuum cannot reclaim dead tuples; enforce idle_in_transaction_session_timeout = '60s' and lower autovacuum_vacuum_scale_factor to 0.02 on high-churn tables.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "held_out"
   },
   {
     "case_id": "eval-13",
-    "category": "exact_error_code",
     "query": "How do you fix Redis OOM command not allowed when used memory > maxmemory for a semantic cache?",
-    "expected_doc_ids": ["redis-cache-runbook"],
-    "expected_keywords": ["maxmemory", "allkeys-lru", "allkeys-lfu", "bigkeys", "scan"],
-    "reference_answer": "Set maxmemory-policy to allkeys-lru or allkeys-lfu for pure caches instead of noeviction, and inspect large keys safely using redis-cli --bigkeys or SCAN rather than KEYS *."
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "redis-cache-runbook"
+    ],
+    "expected_keywords": [
+      "maxmemory",
+      "allkeys-lru",
+      "allkeys-lfu",
+      "bigkeys",
+      "scan"
+    ],
+    "reference_answer": "Set maxmemory-policy to allkeys-lru or allkeys-lfu for pure caches instead of noeviction, and inspect large keys safely using redis-cli --bigkeys or SCAN rather than KEYS *.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "tune"
   },
   {
     "case_id": "eval-14",
-    "category": "conceptual",
     "query": "What strategies prevent a Redis cache stampede or thundering herd on hot key expiration?",
-    "expected_doc_ids": ["redis-cache-runbook"],
-    "expected_keywords": ["singleflight", "nx", "probabilistic", "jitter", "15%"],
-    "reference_answer": "Use a distributed mutex lock (SET NX PX) so only one worker recomputes on miss, apply probabilistic early expiration (XFetch), and add +/-15% random jitter to TTL values."
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "redis-cache-runbook"
+    ],
+    "expected_keywords": [
+      "singleflight",
+      "nx",
+      "probabilistic",
+      "jitter",
+      "15%"
+    ],
+    "reference_answer": "Use a distributed mutex lock (SET NX PX) so only one worker recomputes on miss, apply probabilistic early expiration (XFetch), and add +/-15% random jitter to TTL values.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "held_out"
   },
   {
     "case_id": "eval-15",
-    "category": "procedural",
     "query": "What are the acknowledge SLAs and update cadences for SEV-1 and SEV-2 incidents?",
-    "expected_doc_ids": ["incident-response-sop"],
-    "expected_keywords": ["sev-1", "5 minutes", "15 minutes", "sev-2", "30 minutes"],
-    "reference_answer": "SEV-1 requires a 5-minute acknowledgement SLA and status updates every 15 minutes; SEV-2 requires a 15-minute acknowledgement SLA and updates every 30 minutes."
+    "category": "procedural",
+    "expected_doc_ids": [
+      "incident-response-sop"
+    ],
+    "expected_keywords": [
+      "sev-1",
+      "5 minutes",
+      "15 minutes",
+      "sev-2",
+      "30 minutes"
+    ],
+    "reference_answer": "SEV-1 requires a 5-minute acknowledgement SLA and status updates every 15 minutes; SEV-2 requires a 15-minute acknowledgement SLA and updates every 30 minutes.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "held_out"
   },
   {
     "case_id": "eval-16",
-    "category": "conceptual",
     "query": "What is the role of the Incident Commander during a SEV-1 outage and when is a postmortem due?",
-    "expected_doc_ids": ["incident-response-sop"],
-    "expected_keywords": ["incident commander", "terminal", "48", "rollback", "blameless"],
-    "reference_answer": "The Incident Commander coordinates severity and escalation without running terminal debugging commands directly, prioritizes canary rollback before root-causing, and ensures a blameless postmortem is published within 48 business hours."
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "incident-response-sop"
+    ],
+    "expected_keywords": [
+      "incident commander",
+      "terminal",
+      "48",
+      "rollback",
+      "blameless"
+    ],
+    "reference_answer": "The Incident Commander coordinates severity and escalation without running terminal debugging commands directly, prioritizes canary rollback before root-causing, and ensures a blameless postmortem is published within 48 business hours.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "tune"
   },
   {
     "case_id": "eval-17",
-    "category": "conceptual",
     "query": "Which OpenTelemetry spans should every production RAG request emit and what latency SLOs apply?",
-    "expected_doc_ids": ["observability-slo-guide"],
-    "expected_keywords": ["rag.cache_lookup", "rag.fusion_rerank", "1800", "50 ms", "recall@5"],
-    "reference_answer": "Emit rag.cache_lookup, rag.embed_query, rag.retrieve_dense, rag.retrieve_sparse, rag.fusion_rerank, and rag.llm_generate spans, targeting p95 <= 1800 ms for uncached hybrid queries and <= 50 ms for semantic cache hits."
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "observability-slo-guide"
+    ],
+    "expected_keywords": [
+      "rag.cache_lookup",
+      "rag.fusion_rerank",
+      "1800",
+      "50 ms",
+      "recall@5"
+    ],
+    "reference_answer": "Emit rag.cache_lookup, rag.embed_query, rag.retrieve_dense, rag.retrieve_sparse, rag.fusion_rerank, and rag.llm_generate spans, targeting p95 <= 1800 ms for uncached hybrid queries and <= 50 ms for semantic cache hits.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "held_out"
   },
   {
     "case_id": "eval-18",
-    "category": "conceptual",
     "query": "Why must high-cardinality fields like query_text or user_id be kept out of Prometheus metric labels?",
-    "expected_doc_ids": ["observability-slo-guide"],
-    "expected_keywords": ["cardinality", "prometheus", "tsdb", "oom", "span"],
-    "reference_answer": "Unbounded Prometheus labels like user_id or query_text cause TSDB memory exhaustion and OOM crashes; keep high-cardinality fields in OpenTelemetry trace span attributes and structured JSON logs."
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "observability-slo-guide"
+    ],
+    "expected_keywords": [
+      "cardinality",
+      "prometheus",
+      "tsdb",
+      "oom",
+      "span"
+    ],
+    "reference_answer": "Unbounded Prometheus labels like user_id or query_text cause TSDB memory exhaustion and OOM crashes; keep high-cardinality fields in OpenTelemetry trace span attributes and structured JSON logs.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "tune"
   },
   {
     "case_id": "eval-19",
-    "category": "procedural",
     "query": "What triggers automatic Argo Rollouts canary abort and what is the manual undo command?",
-    "expected_doc_ids": ["cicd-canary-rollback"],
-    "expected_keywords": ["argo rollouts", "1.0%", "2500", "abort", "undo"],
-    "reference_answer": "Argo Rollouts aborts if 5xx error rate exceeds 1.0%, p95 latency exceeds 2500 ms for two consecutive 2-minute intervals, or pods restart; manual rollback uses kubectl argo rollouts abort and undo."
+    "category": "procedural",
+    "expected_doc_ids": [
+      "cicd-canary-rollback"
+    ],
+    "expected_keywords": [
+      "argo rollouts",
+      "1.0%",
+      "2500",
+      "abort",
+      "undo"
+    ],
+    "reference_answer": "Argo Rollouts aborts if 5xx error rate exceeds 1.0%, p95 latency exceeds 2500 ms for two consecutive 2-minute intervals, or pods restart; manual rollback uses kubectl argo rollouts abort and undo.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "held_out"
   },
   {
     "case_id": "eval-20",
-    "category": "procedural",
     "query": "What checks does the automated RAG Quality Regression Gate enforce on pull requests?",
-    "expected_doc_ids": ["cicd-canary-rollback", "observability-slo-guide"],
-    "expected_keywords": ["ablation", "recall@5", "mrr@5", "faithfulness", "dense_only"],
-    "reference_answer": "The CI gate runs the 4-way ablation benchmark against golden_dataset.json, verifies Recall@5, MRR@5, NDCG@5, Faithfulness, and p95 latency budgets, and confirms hybrid_rrf_rerank meets or exceeds dense_only MRR@5."
+    "category": "procedural",
+    "expected_doc_ids": [
+      "cicd-canary-rollback",
+      "observability-slo-guide"
+    ],
+    "expected_keywords": [
+      "ablation",
+      "recall@5",
+      "mrr@5",
+      "faithfulness",
+      "dense_only"
+    ],
+    "reference_answer": "The CI gate runs the 4-way ablation benchmark against golden_dataset.json, verifies Recall@5, MRR@5, NDCG@5, Faithfulness, and p95 latency budgets, and confirms hybrid_rrf_rerank meets or exceeds dense_only MRR@5.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "held_out"
   },
   {
     "case_id": "eval-21",
-    "category": "procedural",
     "query": "How should Python Uvicorn workers and JVM heap flags be tuned to avoid container OOM kills?",
-    "expected_doc_ids": ["k8s-pod-crashloop"],
-    "expected_keywords": ["max-requests", "maxrampercentage", "75.0", "burstable", "workers"],
-    "reference_answer": "Cap Python worker count and configure --max-requests 2000 --max-requests-jitter 200, set -XX:MaxRAMPercentage=75.0 for JVM containers, and size requests.memory close to steady-state working set."
+    "category": "procedural",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "max-requests",
+      "maxrampercentage",
+      "75.0",
+      "burstable",
+      "workers"
+    ],
+    "reference_answer": "Cap Python worker count and configure --max-requests 2000 --max-requests-jitter 200, set -XX:MaxRAMPercentage=75.0 for JVM containers, and size requests.memory close to steady-state working set.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "tune"
   },
   {
     "case_id": "eval-22",
-    "category": "exact_error_code",
     "query": "How do you protect a FastAPI deployment from returning raw schema internals on HTTP 422 errors?",
-    "expected_doc_ids": ["fastapi-production-guide"],
-    "expected_keywords": ["422", "requestvalidationerror", "pydantic", "exc.errors"],
-    "reference_answer": "Override the FastAPI RequestValidationError handler to log structured exc.errors() internally without exposing raw internal schema paths on HTTP 422 responses."
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "fastapi-production-guide"
+    ],
+    "expected_keywords": [
+      "422",
+      "requestvalidationerror",
+      "pydantic",
+      "exc.errors"
+    ],
+    "reference_answer": "Override the FastAPI RequestValidationError handler to log structured exc.errors() internally without exposing raw internal schema paths on HTTP 422 responses.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "held_out"
   },
   {
     "case_id": "eval-23",
-    "category": "conceptual",
     "query": "How should Redis hot keys be mitigated when one cluster shard saturates CPU?",
-    "expected_doc_ids": ["redis-cache-runbook"],
-    "expected_keywords": ["shard", "client-side tracking", "l1", "lru", "5-second"],
-    "reference_answer": "Enable Redis client-side tracking or add a short-lived in-process L1 LRU cache with a ~5-second TTL for heavily read hot keys so traffic does not overwhelm a single shard."
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "redis-cache-runbook"
+    ],
+    "expected_keywords": [
+      "shard",
+      "client-side tracking",
+      "l1",
+      "lru",
+      "5-second"
+    ],
+    "reference_answer": "Enable Redis client-side tracking or add a short-lived in-process L1 LRU cache with a ~5-second TTL for heavily read hot keys so traffic does not overwhelm a single shard.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "tune"
   },
   {
     "case_id": "eval-24",
-    "category": "conceptual",
     "query": "Why are multi-window burn-rate alerts preferred over static threshold alerts for SLO paging?",
-    "expected_doc_ids": ["observability-slo-guide"],
-    "expected_keywords": ["burn-rate", "14.4x", "false-positive", "error budget", "30-day"],
-    "reference_answer": "Multi-window burn-rate alerts such as 14.4x over 1h and 5m detect sustained error budget depletion while avoiding noisy false-positive night pages from brief spikes."
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "observability-slo-guide"
+    ],
+    "expected_keywords": [
+      "burn-rate",
+      "14.4x",
+      "false-positive",
+      "error budget",
+      "30-day"
+    ],
+    "reference_answer": "Multi-window burn-rate alerts such as 14.4x over 1h and 5m detect sustained error budget depletion while avoiding noisy false-positive night pages from brief spikes.",
+    "expected_sections": [],
+    "unanswerable": false,
+    "split": "held_out"
   },
   {
     "case_id": "eval-25",
-    "category": "out_of_scope",
     "query": "What is the internal Kafka partition reassignment JSON syntax for Zookeeper?",
+    "category": "out_of_scope",
     "expected_doc_ids": [],
     "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
     "unanswerable": true,
-    "reference_answer": "Insufficient relevant runbook context found."
+    "split": "held_out"
   },
   {
     "case_id": "eval-26",
-    "category": "out_of_scope",
     "query": "How do I configure Terraform AWS S3 backend state locking with DynamoDB?",
+    "category": "out_of_scope",
     "expected_doc_ids": [],
     "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
     "unanswerable": true,
-    "reference_answer": "Insufficient relevant runbook context found."
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-27",
+    "query": "Why do containers silently terminate when shared memory mounts consume extra cgroup RAM?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "137",
+      "tmpfs",
+      "limits.memory"
+    ],
+    "reference_answer": "Container RSS plus page cache and tmpfs mounts (/dev/shm, memory emptyDir) exceeded limits.memory, triggering kernel SIGKILL (Exit Code 137).",
+    "expected_sections": [
+      "Exit Code Reference Table"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-28",
+    "query": "Why would a downstream database hiccup cause Kubernetes to kill and restart healthy API pods simultaneously?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "livenessprobe",
+      "health/live",
+      "readinessprobe"
+    ],
+    "reference_answer": "Pointing livenessProbe to external dependencies like Postgres or Redis causes kubelet to restart healthy API pods during DB hiccups; livenessProbe should only check /health/live.",
+    "expected_sections": [
+      "Liveness vs Readiness"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-29",
+    "query": "How do we keep Python web workers from leaking C-extension RAM indefinitely in production?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "max-requests",
+      "2000",
+      "workers"
+    ],
+    "reference_answer": "Cap Uvicorn/Gunicorn worker memory leaks with --max-requests 2000 --max-requests-jitter 200 and conservative --workers count.",
+    "expected_sections": [
+      "Remediating OOMKilled"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-30",
+    "query": "What JVM flag ensures container heap scales with cgroup memory caps instead of hardcoded Xmx?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "maxrampercentage",
+      "75.0"
+    ],
+    "reference_answer": "Set -XX:MaxRAMPercentage=75.0 so JVM heap scales dynamically with container cgroup memory limits.",
+    "expected_sections": [
+      "Remediating OOMKilled"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-31",
+    "query": "Why do pods become the first eviction victims when worker node memory runs low?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "burstable",
+      "requests.memory",
+      "evicted"
+    ],
+    "reference_answer": "Setting requests.memory far below steady-state working set assigns Burstable QoS, causing earlier eviction under node memory pressure.",
+    "expected_sections": [
+      "Remediating OOMKilled"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-32",
+    "query": "What causes random upstream connection resets between an AWS load balancer and Uvicorn?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "k8s-ingress-dns"
+    ],
+    "expected_keywords": [
+      "keep-alive",
+      "65",
+      "60s"
+    ],
+    "reference_answer": "Keep-alive race conditions occur when Uvicorn closes idle sockets (default 5s) before ALB idle timeout (60s); set --timeout-keep-alive 65.",
+    "expected_sections": [
+      "Diagnosing HTTP 502"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-33",
+    "query": "Why does every external API hostname trigger 8 to 10 UDP packets inside Kubernetes pods?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "k8s-ingress-dns"
+    ],
+    "expected_keywords": [
+      "ndots:5",
+      "search",
+      "dnsconfig"
+    ],
+    "reference_answer": "Kubernetes injects ndots:5 so external domains with fewer than 5 dots iterate through cluster search domains for A and AAAA lookups.",
+    "expected_sections": [
+      "CoreDNS Latency"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-34",
+    "query": "How can high-QPS clusters eliminate UDP conntrack table exhaustion from DNS lookups?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "k8s-ingress-dns"
+    ],
+    "expected_keywords": [
+      "nodelocal",
+      "169.254.20.10",
+      "conntrack"
+    ],
+    "reference_answer": "Deploy NodeLocal DNSCache (169.254.20.10) to shift DNS queries off UDP conntrack onto local TCP/cached resolution.",
+    "expected_sections": [
+      "CoreDNS Latency"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-35",
+    "query": "Why does calling a synchronous payment SDK inside a FastAPI async handler stall unrelated health checks?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "fastapi-production-guide"
+    ],
+    "expected_keywords": [
+      "event loop",
+      "async def",
+      "to_thread"
+    ],
+    "reference_answer": "Blocking I/O inside async def freezes the single-threaded asyncio event loop; use plain def or await asyncio.to_thread.",
+    "expected_sections": [
+      "Event-Loop Starvation"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-36",
+    "query": "Why do short-lived HTTP client instances per route leak ephemeral ports and skip TLS reuse?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "fastapi-production-guide"
+    ],
+    "expected_keywords": [
+      "asyncclient",
+      "lifespan",
+      "time_wait"
+    ],
+    "reference_answer": "Instantiating httpx.AsyncClient() per request leaks TIME_WAIT TCP ports and skips TLS reuse; share one client in FastAPI lifespan.",
+    "expected_sections": [
+      "Event-Loop Starvation"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-37",
+    "query": "How do we stop intermediate CDN proxies from cutting off idle SSE token streams?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "fastapi-production-guide"
+    ],
+    "expected_keywords": [
+      "x-accel-buffering",
+      "keepalive",
+      "15"
+    ],
+    "reference_answer": "Return X-Accel-Buffering: no and emit periodic : keepalive comments every 15 seconds so proxies do not close idle streams.",
+    "expected_sections": [
+      "Handling HTTP 422"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-38",
+    "query": "Why does holding a database session open during an external LLM call trigger QueuePool limit errors?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "fastapi-production-guide"
+    ],
+    "expected_keywords": [
+      "queuepool",
+      "transaction",
+      "pool_pre_ping"
+    ],
+    "reference_answer": "Slow external API calls exhaust the SQLAlchemy pool if DB transactions stay open; fetch state, close/commit, call LLM, then open a short transaction.",
+    "expected_sections": [
+      "SQLAlchemy Async Connection"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-39",
+    "query": "How can concurrent writes updating batches of accounts avoid circular PostgreSQL lock aborts?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "postgres-replication-deadlocks"
+    ],
+    "expected_keywords": [
+      "40p01",
+      "ascending",
+      "for update"
+    ],
+    "reference_answer": "Sort primary keys in ascending order before SELECT ... FOR UPDATE or UPDATE, keep transactions short, and retry 40P01 with exponential backoff.",
+    "expected_sections": [
+      "Resolving Deadlocks"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-40",
+    "query": "Why do read-only analytical queries on a PostgreSQL replica fail with recovery conflict errors?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "postgres-replication-deadlocks"
+    ],
+    "expected_keywords": [
+      "conflict with recovery",
+      "replay_lag",
+      "hot_standby_feedback"
+    ],
+    "reference_answer": "Long analytical queries block WAL replay when max_standby_streaming_delay is exceeded; check pg_stat_replication replay lag and batch primary writes.",
+    "expected_sections": [
+      "Read-Replica Replication Lag"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-41",
+    "query": "What stops sleeping open transactions from blocking dead-tuple reclamation on high-churn tables?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "postgres-replication-deadlocks"
+    ],
+    "expected_keywords": [
+      "idle_in_transaction_session_timeout",
+      "60s",
+      "xmin"
+    ],
+    "reference_answer": "Long-lived idle in transaction sessions pin xmin and starve autovacuum; enforce idle_in_transaction_session_timeout = '60s' and 0.02 scale factor.",
+    "expected_sections": [
+      "Autovacuum Starvation"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-42",
+    "query": "Why do Redis writes fail with memory errors even though keys are purely temporary cached responses?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "redis-cache-runbook"
+    ],
+    "expected_keywords": [
+      "noeviction",
+      "allkeys-lru",
+      "maxmemory-policy"
+    ],
+    "reference_answer": "Default noeviction rejects writes once maxmemory is reached; switch pure caches to allkeys-lru or allkeys-lfu.",
+    "expected_sections": [
+      "Handling"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-43",
+    "query": "How do we prevent hundreds of workers from slamming the database simultaneously when a hot cached key expires?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "redis-cache-runbook"
+    ],
+    "expected_keywords": [
+      "singleflight",
+      "nx px",
+      "jitter"
+    ],
+    "reference_answer": "Use a singleflight distributed mutex lock (SET NX PX), probabilistic early expiration (XFetch), and +/-15% TTL jitter.",
+    "expected_sections": [
+      "Preventing Cache Stampede"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-44",
+    "query": "Why does one Redis cluster shard spike to 100% CPU while sibling nodes stay nearly idle?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "redis-cache-runbook"
+    ],
+    "expected_keywords": [
+      "client-side tracking",
+      "l1",
+      "5-second"
+    ],
+    "reference_answer": "Hot keys route to a single shard; mitigate with Redis client-side tracking or an in-process L1 LRU cache with ~5-second TTL.",
+    "expected_sections": [
+      "Mitigating Hot Keys"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-45",
+    "query": "How can we inspect large Redis keys without freezing the single-threaded event loop?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "redis-cache-runbook"
+    ],
+    "expected_keywords": [
+      "bigkeys",
+      "scan",
+      "keys *"
+    ],
+    "reference_answer": "Never run KEYS *; use redis-cli --bigkeys --i 0.1, MEMORY USAGE SAMPLES 5, or cursor-based SCAN COUNT 500.",
+    "expected_sections": [
+      "Handling"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-46",
+    "query": "When a bad deploy correlates within half an hour of an outage, should engineers debug logs first or revert?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "incident-response-sop"
+    ],
+    "expected_keywords": [
+      "mitigate",
+      "rollback",
+      "30 minutes"
+    ],
+    "reference_answer": "Mitigate before root-causing: execute an immediate canary rollback or feature-flag revert if a deployment occurred within 30 minutes.",
+    "expected_sections": [
+      "Mitigation-First Principle"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-47",
+    "query": "Who is prohibited from running terminal debugging commands during a critical outage?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "incident-response-sop"
+    ],
+    "expected_keywords": [
+      "incident commander",
+      "sev-1",
+      "terminal"
+    ],
+    "reference_answer": "The Incident Commander (IC) owns coordination, severity, and escalation and must not run terminal commands or debug logs directly during SEV-1.",
+    "expected_sections": [
+      "Incident Command Roles"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-48",
+    "query": "How many minutes of monthly downtime does a 99.9% rolling 30-day availability target allow?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "observability-slo-guide"
+    ],
+    "expected_keywords": [
+      "99.9%",
+      "43.2",
+      "30-day"
+    ],
+    "reference_answer": "A 99.9% availability SLO over 30 days allows 43.2 minutes of downtime per month.",
+    "expected_sections": [
+      "Defining SLOs"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-49",
+    "query": "Why do unbounded user IDs in Prometheus labels crash monitoring servers?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "observability-slo-guide"
+    ],
+    "expected_keywords": [
+      "cardinality",
+      "tsdb",
+      "oom"
+    ],
+    "reference_answer": "High-cardinality labels like user_id or query_text exhaust Prometheus TSDB memory; keep them in OpenTelemetry trace span attributes instead.",
+    "expected_sections": [
+      "High-Cardinality Label Pitfalls"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-50",
+    "query": "What stops noisy midnight pager alerts caused by brief transient latency spikes?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "observability-slo-guide"
+    ],
+    "expected_keywords": [
+      "multi-window",
+      "burn-rate",
+      "14.4x"
+    ],
+    "reference_answer": "Use multi-window burn-rate alerts (e.g. 14.4x burn over 1h and 5m) rather than static threshold alerts.",
+    "expected_sections": [
+      "Defining SLOs"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-51",
+    "query": "What error rate or latency breach forces Argo Rollouts to revert a canary ReplicaSet automatically?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "cicd-canary-rollback"
+    ],
+    "expected_keywords": [
+      "1.0%",
+      "2500",
+      "rollback"
+    ],
+    "reference_answer": "Argo Rollouts auto-aborts when 5xx error rate exceeds 1.0%, p95 latency exceeds 2500 ms for two 2-minute intervals, or pods restart.",
+    "expected_sections": [
+      "Progressive Canary Rollout"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-52",
+    "query": "Which directories trigger the mandatory pull-request RAG quality regression workflow?",
+    "category": "paraphrase",
+    "expected_doc_ids": [
+      "cicd-canary-rollback"
+    ],
+    "expected_keywords": [
+      "retrieval/",
+      "ingestion/",
+      "generation/",
+      "config/"
+    ],
+    "reference_answer": "Pull requests touching retrieval/, ingestion/, generation/, or config/ trigger the automated RAG Eval CI Gate.",
+    "expected_sections": [
+      "Automated RAG Quality Regression"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-53",
+    "query": "During a rolling deploy behind an AWS ALB, pods see Exit Code 143 and clients get HTTP 502\u2014what two Kubernetes lifecycle and server timeout fixes are needed?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop",
+      "k8s-ingress-dns"
+    ],
+    "expected_keywords": [
+      "143",
+      "502",
+      "prestop",
+      "timeout-keep-alive",
+      "65"
+    ],
+    "reference_answer": "Set Uvicorn --timeout-keep-alive 65 (> ALB 60s idle) and add a lifecycle.preStop sleep of 5-10s so kube-proxy deregisters endpoints before SIGTERM.",
+    "expected_sections": [
+      "Diagnosing HTTP 502",
+      "Identifying Exit Codes"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-54",
+    "query": "Combining guidance across runbooks: during a rolling deploy behind an AWS ALB, pods see Exit Code 143 and clients get HTTP 502\u2014what two Kubernetes lifecycle and server timeout fixes are needed?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop",
+      "k8s-ingress-dns"
+    ],
+    "expected_keywords": [
+      "143",
+      "502",
+      "prestop",
+      "timeout-keep-alive",
+      "65"
+    ],
+    "reference_answer": "Set Uvicorn --timeout-keep-alive 65 (> ALB 60s idle) and add a lifecycle.preStop sleep of 5-10s so kube-proxy deregisters endpoints before SIGTERM.",
+    "expected_sections": [
+      "Diagnosing HTTP 502",
+      "Identifying Exit Codes"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-55",
+    "query": "A Tier-0 checkout canary deploy pushes 5xx error rate to 30% within 10 minutes of rollout: what is the Argo rollback command, severity level, and postmortem SLA?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "cicd-canary-rollback",
+      "incident-response-sop"
+    ],
+    "expected_keywords": [
+      "abort",
+      "undo",
+      "sev-1",
+      "5 minutes",
+      "48 business hours"
+    ],
+    "reference_answer": "Run kubectl argo rollouts abort/undo immediately, classify as SEV-1 (5-minute acknowledge SLA, 15-minute updates), and publish a blameless postmortem within 48 business hours.",
+    "expected_sections": [
+      "Progressive Canary Rollout",
+      "Severity Levels"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-56",
+    "query": "Combining guidance across runbooks: a Tier-0 checkout canary deploy pushes 5xx error rate to 30% within 10 minutes of rollout: what is the Argo rollback command, severity level, and postmortem SLA?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "cicd-canary-rollback",
+      "incident-response-sop"
+    ],
+    "expected_keywords": [
+      "abort",
+      "undo",
+      "sev-1",
+      "5 minutes",
+      "48 business hours"
+    ],
+    "reference_answer": "Run kubectl argo rollouts abort/undo immediately, classify as SEV-1 (5-minute acknowledge SLA, 15-minute updates), and publish a blameless postmortem within 48 business hours.",
+    "expected_sections": [
+      "Progressive Canary Rollout",
+      "Severity Levels"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-57",
+    "query": "FastAPI async endpoints are hitting QueuePool TimeoutError while calling a blocking psycopg2 query and external LLM APIs\u2014what two concurrency and pooling fixes apply?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "fastapi-production-guide",
+      "postgres-replication-deadlocks"
+    ],
+    "expected_keywords": [
+      "to_thread",
+      "queuepool",
+      "pgbouncer",
+      "transaction"
+    ],
+    "reference_answer": "Offload sync DB/blocking calls from async def (use def/to_thread), close DB transactions before LLM calls, and route through PgBouncer transaction pooling.",
+    "expected_sections": [
+      "Event-Loop Starvation",
+      "SQLAlchemy Async Connection"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-58",
+    "query": "Combining guidance across runbooks: fastAPI async endpoints are hitting QueuePool TimeoutError while calling a blocking psycopg2 query and external LLM APIs\u2014what two concurrency and pooling fixes apply?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "fastapi-production-guide",
+      "postgres-replication-deadlocks"
+    ],
+    "expected_keywords": [
+      "to_thread",
+      "queuepool",
+      "pgbouncer",
+      "transaction"
+    ],
+    "reference_answer": "Offload sync DB/blocking calls from async def (use def/to_thread), close DB transactions before LLM calls, and route through PgBouncer transaction pooling.",
+    "expected_sections": [
+      "Event-Loop Starvation",
+      "SQLAlchemy Async Connection"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-59",
+    "query": "A PostgreSQL outage causes livenessProbe failures across API pods and floods Redis semantic cache misses\u2014how do you isolate probes and avoid cache stampedes on recovery?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop",
+      "redis-cache-runbook"
+    ],
+    "expected_keywords": [
+      "health/live",
+      "readinessprobe",
+      "singleflight",
+      "jitter"
+    ],
+    "reference_answer": "Point livenessProbe to /health/live without DB checks (use readinessProbe for traffic gating) and protect Redis cache misses with singleflight mutex locks and TTL jitter.",
+    "expected_sections": [
+      "Liveness vs Readiness",
+      "Preventing Cache Stampede"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-60",
+    "query": "Combining guidance across runbooks: a PostgreSQL outage causes livenessProbe failures across API pods and floods Redis semantic cache misses\u2014how do you isolate probes and avoid cache stampedes on recovery?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop",
+      "redis-cache-runbook"
+    ],
+    "expected_keywords": [
+      "health/live",
+      "readinessprobe",
+      "singleflight",
+      "jitter"
+    ],
+    "reference_answer": "Point livenessProbe to /health/live without DB checks (use readinessProbe for traffic gating) and protect Redis cache misses with singleflight mutex locks and TTL jitter.",
+    "expected_sections": [
+      "Liveness vs Readiness",
+      "Preventing Cache Stampede"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-61",
+    "query": "When streaming LLM SSE responses behind NGINX Ingress, how do you prevent both proxy buffering and HTTP 504 timeouts on slow responses?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "fastapi-production-guide",
+      "k8s-ingress-dns"
+    ],
+    "expected_keywords": [
+      "x-accel-buffering",
+      "keepalive",
+      "proxy-read-timeout",
+      "504"
+    ],
+    "reference_answer": "Set X-Accel-Buffering: no with 15s SSE keepalive comments and tune nginx.ingress.kubernetes.io/proxy-read-timeout above 60s for legitimate long-polling streams.",
+    "expected_sections": [
+      "Handling HTTP 422",
+      "Diagnosing HTTP 502"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-62",
+    "query": "Combining guidance across runbooks: when streaming LLM SSE responses behind NGINX Ingress, how do you prevent both proxy buffering and HTTP 504 timeouts on slow responses?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "fastapi-production-guide",
+      "k8s-ingress-dns"
+    ],
+    "expected_keywords": [
+      "x-accel-buffering",
+      "keepalive",
+      "proxy-read-timeout",
+      "504"
+    ],
+    "reference_answer": "Set X-Accel-Buffering: no with 15s SSE keepalive comments and tune nginx.ingress.kubernetes.io/proxy-read-timeout above 60s for legitimate long-polling streams.",
+    "expected_sections": [
+      "Handling HTTP 422",
+      "Diagnosing HTTP 502"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-63",
+    "query": "A Python Uvicorn RAG service is killed with Exit Code 137 while its async route runs heavy embedding inference\u2014what worker and executor changes fix both OOM and event-loop stalls?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop",
+      "fastapi-production-guide"
+    ],
+    "expected_keywords": [
+      "137",
+      "max-requests",
+      "run_in_executor",
+      "workers"
+    ],
+    "reference_answer": "Cap --workers with --max-requests 2000 --max-requests-jitter 200 and offload CPU-heavy ML inference via run_in_executor with a bounded ThreadPoolExecutor.",
+    "expected_sections": [
+      "Remediating OOMKilled",
+      "Event-Loop Starvation"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-64",
+    "query": "Combining guidance across runbooks: a Python Uvicorn RAG service is killed with Exit Code 137 while its async route runs heavy embedding inference\u2014what worker and executor changes fix both OOM and event-loop stalls?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop",
+      "fastapi-production-guide"
+    ],
+    "expected_keywords": [
+      "137",
+      "max-requests",
+      "run_in_executor",
+      "workers"
+    ],
+    "reference_answer": "Cap --workers with --max-requests 2000 --max-requests-jitter 200 and offload CPU-heavy ML inference via run_in_executor with a bounded ThreadPoolExecutor.",
+    "expected_sections": [
+      "Remediating OOMKilled",
+      "Event-Loop Starvation"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-65",
+    "query": "What latency SLO does the observability guide set for uncached hybrid-search + rerank queries, and how does Argo Rollouts enforce latency during canary rollouts?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "observability-slo-guide",
+      "cicd-canary-rollback"
+    ],
+    "expected_keywords": [
+      "1800",
+      "2500",
+      "p95",
+      "argo rollouts"
+    ],
+    "reference_answer": "Observability SLO requires p95 <= 1800 ms for uncached hybrid+rerank queries (and <50 ms for cache hits), while Argo Rollouts auto-aborts canaries if p95 > 2500 ms for two 2-minute intervals.",
+    "expected_sections": [
+      "Defining SLOs",
+      "Progressive Canary Rollout"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-66",
+    "query": "Combining guidance across runbooks: what latency SLO does the observability guide set for uncached hybrid-search + rerank queries, and how does Argo Rollouts enforce latency during canary rollouts?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "observability-slo-guide",
+      "cicd-canary-rollback"
+    ],
+    "expected_keywords": [
+      "1800",
+      "2500",
+      "p95",
+      "argo rollouts"
+    ],
+    "reference_answer": "Observability SLO requires p95 <= 1800 ms for uncached hybrid+rerank queries (and <50 ms for cache hits), while Argo Rollouts auto-aborts canaries if p95 > 2500 ms for two 2-minute intervals.",
+    "expected_sections": [
+      "Defining SLOs",
+      "Progressive Canary Rollout"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-67",
+    "query": "Where must high-cardinality request_id and document_id attributes be recorded for RAG telemetry without crashing Prometheus, and what are the exact CI quality SLO gates?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "observability-slo-guide",
+      "cicd-canary-rollback"
+    ],
+    "expected_keywords": [
+      "opentelemetry",
+      "cardinality",
+      "recall@5",
+      "mrr@5",
+      "faithfulness"
+    ],
+    "reference_answer": "Keep high-cardinality IDs in OpenTelemetry spans/JSON logs rather than Prometheus labels, and enforce Recall@5, MRR@5, NDCG@5, and Faithfulness CI gates plus hybrid >= dense MRR.",
+    "expected_sections": [
+      "High-Cardinality Label Pitfalls",
+      "Automated RAG Quality Regression"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-68",
+    "query": "Combining guidance across runbooks: where must high-cardinality request_id and document_id attributes be recorded for RAG telemetry without crashing Prometheus, and what are the exact CI quality SLO gates?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "observability-slo-guide",
+      "cicd-canary-rollback"
+    ],
+    "expected_keywords": [
+      "opentelemetry",
+      "cardinality",
+      "recall@5",
+      "mrr@5",
+      "faithfulness"
+    ],
+    "reference_answer": "Keep high-cardinality IDs in OpenTelemetry spans/JSON logs rather than Prometheus labels, and enforce Recall@5, MRR@5, NDCG@5, and Faithfulness CI gates plus hybrid >= dense MRR.",
+    "expected_sections": [
+      "High-Cardinality Label Pitfalls",
+      "Automated RAG Quality Regression"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-69",
+    "query": "During a SEV-2 degradation (>5% error rate, p95 > 3x SLO), what status update cadence applies and which OpenTelemetry RAG spans pinpoint whether latency is in retrieval or LLM generation?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "incident-response-sop",
+      "observability-slo-guide"
+    ],
+    "expected_keywords": [
+      "sev-2",
+      "30 minutes",
+      "rag.retrieve_dense",
+      "rag.llm_generate"
+    ],
+    "reference_answer": "SEV-2 requires 15-minute acknowledge SLA and 30-minute status updates; inspect rag.cache_lookup, rag.embed_query, rag.retrieve_dense/sparse, rag.fusion_rerank, and rag.llm_generate spans.",
+    "expected_sections": [
+      "Severity Levels",
+      "Golden Signals"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-70",
+    "query": "Combining guidance across runbooks: during a SEV-2 degradation (>5% error rate, p95 > 3x SLO), what status update cadence applies and which OpenTelemetry RAG spans pinpoint whether latency is in retrieval or LLM generation?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "incident-response-sop",
+      "observability-slo-guide"
+    ],
+    "expected_keywords": [
+      "sev-2",
+      "30 minutes",
+      "rag.retrieve_dense",
+      "rag.llm_generate"
+    ],
+    "reference_answer": "SEV-2 requires 15-minute acknowledge SLA and 30-minute status updates; inspect rag.cache_lookup, rag.embed_query, rag.retrieve_dense/sparse, rag.fusion_rerank, and rag.llm_generate spans.",
+    "expected_sections": [
+      "Severity Levels",
+      "Golden Signals"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-71",
+    "query": "How do both Redis semantic cache tuning and CoreDNS NodeLocal DNSCache prevent single-node or single-shard bottlenecks under high QPS?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "redis-cache-runbook",
+      "k8s-ingress-dns"
+    ],
+    "expected_keywords": [
+      "client-side tracking",
+      "l1",
+      "nodelocal",
+      "169.254.20.10"
+    ],
+    "reference_answer": "Redis hot keys use client-side tracking or an in-process 5s L1 cache to avoid shard CPU saturation, while NodeLocal DNSCache (169.254.20.10) avoids UDP conntrack exhaustion on high-QPS nodes.",
+    "expected_sections": [
+      "Mitigating Hot Keys",
+      "CoreDNS Latency"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-72",
+    "query": "Combining guidance across runbooks: how do both Redis semantic cache tuning and CoreDNS NodeLocal DNSCache prevent single-node or single-shard bottlenecks under high QPS?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "redis-cache-runbook",
+      "k8s-ingress-dns"
+    ],
+    "expected_keywords": [
+      "client-side tracking",
+      "l1",
+      "nodelocal",
+      "169.254.20.10"
+    ],
+    "reference_answer": "Redis hot keys use client-side tracking or an in-process 5s L1 cache to avoid shard CPU saturation, while NodeLocal DNSCache (169.254.20.10) avoids UDP conntrack exhaustion on high-QPS nodes.",
+    "expected_sections": [
+      "Mitigating Hot Keys",
+      "CoreDNS Latency"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-73",
+    "query": "If unbatched PostgreSQL UPDATEs stall read replicas and a FastAPI service shares connections across workers, how should write batches and SQLAlchemy pools be sized?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "postgres-replication-deadlocks",
+      "fastapi-production-guide"
+    ],
+    "expected_keywords": [
+      "5,000",
+      "10,000",
+      "pool_size",
+      "0.8"
+    ],
+    "reference_answer": "Batch primary UPDATE/DELETE writes in 5,000-10,000 row chunks and ensure pool_size * uvicorn_workers <= 0.8 * max_connections (with pool_pre_ping=True).",
+    "expected_sections": [
+      "Read-Replica Replication Lag",
+      "SQLAlchemy Async Connection"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-74",
+    "query": "Combining guidance across runbooks: if unbatched PostgreSQL UPDATEs stall read replicas and a FastAPI service shares connections across workers, how should write batches and SQLAlchemy pools be sized?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "postgres-replication-deadlocks",
+      "fastapi-production-guide"
+    ],
+    "expected_keywords": [
+      "5,000",
+      "10,000",
+      "pool_size",
+      "0.8"
+    ],
+    "reference_answer": "Batch primary UPDATE/DELETE writes in 5,000-10,000 row chunks and ensure pool_size * uvicorn_workers <= 0.8 * max_connections (with pool_pre_ping=True).",
+    "expected_sections": [
+      "Read-Replica Replication Lag",
+      "SQLAlchemy Async Connection"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-75",
+    "query": "What happens when an EKS pod hits Exit Code 143 during node drain while an ALB is routing traffic, and why is a blameless postmortem not needed for a routine drain vs a SEV-1 outage?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop",
+      "incident-response-sop"
+    ],
+    "expected_keywords": [
+      "143",
+      "terminationgraceperiodseconds",
+      "sev-1",
+      "48 business hours"
+    ],
+    "reference_answer": "Exit Code 143 occurs when terminationGracePeriodSeconds (30s) expires on SIGTERM; blameless postmortems within 48 business hours are required for SEV-1/SEV-2 incidents.",
+    "expected_sections": [
+      "Identifying Exit Codes",
+      "Mitigation-First Principle"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-76",
+    "query": "Combining guidance across runbooks: what happens when an EKS pod hits Exit Code 143 during node drain while an ALB is routing traffic, and why is a blameless postmortem not needed for a routine drain vs a SEV-1 outage?",
+    "category": "multi_hop",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop",
+      "incident-response-sop"
+    ],
+    "expected_keywords": [
+      "143",
+      "terminationgraceperiodseconds",
+      "sev-1",
+      "48 business hours"
+    ],
+    "reference_answer": "Exit Code 143 occurs when terminationGracePeriodSeconds (30s) expires on SIGTERM; blameless postmortems within 48 business hours are required for SEV-1/SEV-2 incidents.",
+    "expected_sections": [
+      "Identifying Exit Codes",
+      "Mitigation-First Principle"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-77",
+    "query": "For active EKS 1.30 production services, should Uvicorn use --timeout-keep-alive 5 or 65 behind an ALB?",
+    "category": "conflicting_stale",
+    "expected_doc_ids": [
+      "k8s-ingress-dns",
+      "k8s-legacy-dns-appendix"
+    ],
+    "expected_keywords": [
+      "65",
+      "60s",
+      "superseded"
+    ],
+    "reference_answer": "Active EKS 1.30 services must set --timeout-keep-alive 65 (strictly above ALB 60s idle); --timeout-keep-alive 5 is deprecated legacy EKS 1.24 guidance.",
+    "expected_sections": [
+      "Diagnosing HTTP 502"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-78",
+    "query": "In active PostgreSQL 16 high-churn tables (>10M rows), is autovacuum_vacuum_scale_factor set to 0.2 or 0.02?",
+    "category": "conflicting_stale",
+    "expected_doc_ids": [
+      "postgres-replication-deadlocks",
+      "postgres-legacy-vacuum"
+    ],
+    "expected_keywords": [
+      "0.02",
+      "2%",
+      "10m"
+    ],
+    "reference_answer": "Active PG 16 high-churn tables (>10M rows) must tune autovacuum_vacuum_scale_factor = 0.02 (2%); 0.2 (20%) was a deprecated PG 12 default.",
+    "expected_sections": [
+      "Autovacuum Starvation"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-79",
+    "query": "Should Kubernetes livenessProbe ever point to /health/ready checking Postgres/Redis as in older EKS 1.24 manifests?",
+    "category": "conflicting_stale",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop",
+      "k8s-legacy-dns-appendix"
+    ],
+    "expected_keywords": [
+      "health/live",
+      "startupprobe",
+      "superseded"
+    ],
+    "reference_answer": "No; older manifests pointing livenessProbe to /health/ready are superseded. Point livenessProbe to /health/live without external dependencies.",
+    "expected_sections": [
+      "Liveness vs Readiness"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-80",
+    "query": "In active PG 16 vs legacy PG 12, what should idle_in_transaction_session_timeout be set to?",
+    "category": "conflicting_stale",
+    "expected_doc_ids": [
+      "postgres-replication-deadlocks",
+      "postgres-legacy-vacuum"
+    ],
+    "expected_keywords": [
+      "60s",
+      "idle_in_transaction_session_timeout"
+    ],
+    "reference_answer": "Enforce idle_in_transaction_session_timeout = '60s' globally in PG 16 (leaving it unset at 0 was the deprecated PG 12 default).",
+    "expected_sections": [
+      "Autovacuum Starvation"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-81",
+    "query": "Why did legacy EKS 1.24 clusters experience extra DNS queries for api.openai.com, and what two mitigations fix it today?",
+    "category": "conflicting_stale",
+    "expected_doc_ids": [
+      "k8s-ingress-dns",
+      "k8s-legacy-dns-appendix"
+    ],
+    "expected_keywords": [
+      "ndots",
+      "2",
+      "nodelocal"
+    ],
+    "reference_answer": "Legacy clusters left ndots:5 without NodeLocal DNSCache; active workloads configure ndots: 2 in dnsConfig or deploy NodeLocal DNSCache (169.254.20.10).",
+    "expected_sections": [
+      "CoreDNS Latency"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-82",
+    "query": "How did legacy PG 12 unbatched UPDATE migrations hurt replicas compared to current PG 16 batch guidelines?",
+    "category": "conflicting_stale",
+    "expected_doc_ids": [
+      "postgres-replication-deadlocks",
+      "postgres-legacy-vacuum"
+    ],
+    "expected_keywords": [
+      "5,000",
+      "10,000",
+      "wal"
+    ],
+    "reference_answer": "Unbatched UPDATEs generated multi-GB WAL bursts lagging pg_stat_replication; active PG 16 guidance requires batching writes in 5,000-10,000 row chunks.",
+    "expected_sections": [
+      "Read-Replica Replication Lag"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-83",
+    "query": "Why is the legacy EKS 1.24 livenessProbe on /health/ready dangerous during a Redis outage in EKS 1.30?",
+    "category": "conflicting_stale",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop",
+      "k8s-legacy-dns-appendix"
+    ],
+    "expected_keywords": [
+      "health/live",
+      "readinessprobe",
+      "livenessprobe"
+    ],
+    "reference_answer": "Checking Redis/Postgres in livenessProbe restarts healthy API pods during a downstream outage; EKS 1.30 uses /health/live for liveness and readinessProbe for traffic gating.",
+    "expected_sections": [
+      "Liveness vs Readiness"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-84",
+    "query": "Compare legacy PG 12 autovacuum defaults to PG 16 recommendations for a 50M-row high-churn table.",
+    "category": "conflicting_stale",
+    "expected_doc_ids": [
+      "postgres-replication-deadlocks",
+      "postgres-legacy-vacuum"
+    ],
+    "expected_keywords": [
+      "0.02",
+      "0.2",
+      "xid"
+    ],
+    "reference_answer": "Legacy PG 12 used 0.2 (20%) allowing severe dead-tuple bloat; PG 16 requires autovacuum_vacuum_scale_factor = 0.02 (2%) before bloat or XID wraparound alarms fire.",
+    "expected_sections": [
+      "Autovacuum Starvation"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-85",
+    "query": "If an inherited service manifest still sets Uvicorn keep-alive to 5s from EKS 1.24, why does it break behind a 60s ALB and what replaces it?",
+    "category": "conflicting_stale",
+    "expected_doc_ids": [
+      "k8s-ingress-dns",
+      "k8s-legacy-dns-appendix"
+    ],
+    "expected_keywords": [
+      "65",
+      "502",
+      "prestop"
+    ],
+    "reference_answer": "5s keep-alive triggers TCP close races with 60s ALBs causing HTTP 502; replace with --timeout-keep-alive 65 plus a preStop sleep hook.",
+    "expected_sections": [
+      "Diagnosing HTTP 502"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-86",
+    "query": "How does a 5-second L1 in-process cache interact with Redis cluster shard skew and stampedes?",
+    "category": "conflicting_stale",
+    "expected_doc_ids": [
+      "redis-cache-runbook",
+      "observability-slo-guide"
+    ],
+    "expected_keywords": [
+      "l1",
+      "client-side tracking",
+      "singleflight"
+    ],
+    "reference_answer": "Short-lived 5s L1 LRU or client-side tracking prevents single-shard 100% CPU hot keys while singleflight + jitter prevents origin stampedes.",
+    "expected_sections": [
+      "Mitigating Hot Keys"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-87",
+    "query": "When an incident is declared SEV-1 on an inference API, how do Incident Command roles divide communications vs rollback execution?",
+    "category": "conflicting_stale",
+    "expected_doc_ids": [
+      "incident-response-sop",
+      "cicd-canary-rollback"
+    ],
+    "expected_keywords": [
+      "incident commander",
+      "communications lead",
+      "operations"
+    ],
+    "reference_answer": "IC coordinates severity/escalation without debugging, Comms updates #incident-status every 15 minutes, and Operations executes canary abort/undo.",
+    "expected_sections": [
+      "Incident Command Roles"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-88",
+    "query": "Why should you combine PgBouncer transaction pooling with short transactions if PostgreSQL deadlocks occur?",
+    "category": "conflicting_stale",
+    "expected_doc_ids": [
+      "fastapi-production-guide",
+      "postgres-replication-deadlocks"
+    ],
+    "expected_keywords": [
+      "pgbouncer",
+      "40p01",
+      "transaction"
+    ],
+    "reference_answer": "PgBouncer transaction pooling prevents QueuePool exhaustion while short transactions with sorted keys reduce SQLSTATE 40P01 lock contention.",
+    "expected_sections": [
+      "SQLAlchemy Async Connection",
+      "Resolving Deadlocks"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-89",
+    "query": "Which two Kubernetes probes and container signals distinguish slow startup crashes from graceful rollout termination?",
+    "category": "conflicting_stale",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "startupprobe",
+      "143",
+      "terminationgraceperiodseconds"
+    ],
+    "reference_answer": "startupProbe protects slow boots from premature liveness kills, while Exit Code 143 indicates SIGTERM when terminationGracePeriodSeconds expires.",
+    "expected_sections": [
+      "Identifying Exit Codes",
+      "Liveness vs Readiness"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-90",
+    "query": "How do Argo Rollouts canary thresholds relate to the 30-day availability and latency SLOs?",
+    "category": "conflicting_stale",
+    "expected_doc_ids": [
+      "cicd-canary-rollback",
+      "observability-slo-guide"
+    ],
+    "expected_keywords": [
+      "1.0%",
+      "2500",
+      "99.9%",
+      "1800"
+    ],
+    "reference_answer": "Canary aborts at >1.0% 5xx or >2500ms p95 protect the 99.9% availability (43.2 min/mo budget) and 1800ms p95 latency SLO.",
+    "expected_sections": [
+      "Progressive Canary Rollout",
+      "Defining SLOs"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-91",
+    "query": "What happens when an async FastAPI endpoint runs synchronous CPU-heavy embedding inference under an ingress 60s read timeout?",
+    "category": "conflicting_stale",
+    "expected_doc_ids": [
+      "fastapi-production-guide",
+      "k8s-ingress-dns"
+    ],
+    "expected_keywords": [
+      "event loop",
+      "run_in_executor",
+      "504"
+    ],
+    "reference_answer": "Blocking the event loop stalls concurrent requests and risks HTTP 504 Gateway Timeout at NGINX Ingress; offload inference via run_in_executor.",
+    "expected_sections": [
+      "Event-Loop Starvation",
+      "Diagnosing HTTP 502"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-92",
+    "query": "What do Kubernetes container Exit Code 126 and Exit Code 127 mean?",
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "126",
+      "127",
+      "permission",
+      "entrypoint"
+    ],
+    "reference_answer": "Exit Code 126/127 indicate permission denied or binary not found inside the container image ENTRYPOINT.",
+    "expected_sections": [
+      "Exit Code Reference Table"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-93",
+    "query": "What is the maximum kubelet CrashLoopBackOff restart delay?",
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "300",
+      "5 minutes",
+      "backoff"
+    ],
+    "reference_answer": "kubelet restarts CrashLoopBackOff containers with exponential backoff capped at 300 seconds (5 minutes).",
+    "expected_sections": [
+      "Identifying Exit Codes"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-94",
+    "query": "What does Kubernetes event reason OOMKilling and node.kubernetes.io/memory-pressure indicate?",
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "oomkilling",
+      "burstable",
+      "evicted"
+    ],
+    "reference_answer": "reason=OOMKilling shows kernel OOM events on the node, while node.kubernetes.io/memory-pressure evicts Burstable pods whose requests.memory is under-sized.",
+    "expected_sections": [
+      "Remediating OOMKilled"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-95",
+    "query": "What happens when PostgreSQL returns SQLSTATE 40001 vs SQLSTATE 40P01?",
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "postgres-replication-deadlocks"
+    ],
+    "expected_keywords": [
+      "40001",
+      "40p01",
+      "serialization",
+      "deadlock"
+    ],
+    "reference_answer": "40P01 is deadlock detected and 40001 is serialization failure; both are transient and should be retried with bounded exponential backoff.",
+    "expected_sections": [
+      "Resolving Deadlocks"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-96",
+    "query": "Which PostgreSQL command checks byte and time lag on read replicas?",
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "postgres-replication-deadlocks"
+    ],
+    "expected_keywords": [
+      "pg_wal_lsn_diff",
+      "pg_stat_replication",
+      "replay_lsn"
+    ],
+    "reference_answer": "Query pg_stat_replication using pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) AS replay_lag_bytes and replay_lag.",
+    "expected_sections": [
+      "Read-Replica Replication Lag"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-97",
+    "query": "What Redis error occurs when maxmemory is reached under noeviction and how do you fix it for caches?",
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "redis-cache-runbook"
+    ],
+    "expected_keywords": [
+      "noeviction",
+      "allkeys-lru",
+      "allkeys-lfu"
+    ],
+    "reference_answer": "Redis throws OOM command not allowed when used memory > 'maxmemory'; set maxmemory-policy allkeys-lru or allkeys-lfu for caches.",
+    "expected_sections": [
+      "Handling"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-98",
+    "query": "What Redis settings control idle client connections and TCP keepalive?",
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "redis-cache-runbook"
+    ],
+    "expected_keywords": [
+      "timeout 300",
+      "tcp-keepalive 60",
+      "connected_clients"
+    ],
+    "reference_answer": "Monitor connected_clients and rejected_connections, and set timeout 300 with tcp-keepalive 60.",
+    "expected_sections": [
+      "Mitigating Hot Keys"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-99",
+    "query": "What NGINX Ingress annotation increases the upstream read timeout above 60s?",
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "k8s-ingress-dns"
+    ],
+    "expected_keywords": [
+      "proxy-read-timeout",
+      "120",
+      "504"
+    ],
+    "reference_answer": "Set nginx.ingress.kubernetes.io/proxy-read-timeout: '120' only for legitimate long-polling endpoints.",
+    "expected_sections": [
+      "Diagnosing HTTP 502"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-100",
+    "query": "What CoreDNS metric and kernel conntrack message indicate DNS saturation on high-QPS nodes?",
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "k8s-ingress-dns"
+    ],
+    "expected_keywords": [
+      "coredns_dns_request_duration_seconds",
+      "nf_conntrack",
+      "nodelocal"
+    ],
+    "reference_answer": "Monitor coredns_dns_request_duration_seconds and nf_conntrack: table full, dropping packet; mitigate with NodeLocal DNSCache.",
+    "expected_sections": [
+      "CoreDNS Latency"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-101",
+    "query": "What SQLAlchemy Pool flags prevent stale TCP errors from RDS or PgBouncer?",
+    "category": "exact_error_code",
+    "expected_doc_ids": [
+      "fastapi-production-guide"
+    ],
+    "expected_keywords": [
+      "pool_pre_ping",
+      "pool_recycle",
+      "1800"
+    ],
+    "reference_answer": "Set pool_pre_ping=True and pool_recycle=1800 to avoid stale TCP connections closed by RDS/PgBouncer.",
+    "expected_sections": [
+      "SQLAlchemy Async Connection"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-102",
+    "query": "What two kubectl commands should always be run before editing manifests for a CrashLoopBackOff pod?",
+    "category": "procedural",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "kubectl describe pod",
+      "kubectl logs",
+      "--previous"
+    ],
+    "reference_answer": "Run kubectl describe pod <pod-name> -n <namespace> and kubectl logs <pod-name> -n <namespace> --previous --tail=200.",
+    "expected_sections": [
+      "Identifying Exit Codes"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-103",
+    "query": "How should startupProbe be configured for slow-booting Java or ML containers?",
+    "category": "procedural",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "startupprobe",
+      "failurethreshold",
+      "300s"
+    ],
+    "reference_answer": "Use startupProbe with e.g. failureThreshold: 30 and periodSeconds: 10 to grant a 300-second startup window.",
+    "expected_sections": [
+      "Liveness vs Readiness"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-104",
+    "query": "How does a preStop hook stop HTTP 502s during Kubernetes rolling deployments?",
+    "category": "procedural",
+    "expected_doc_ids": [
+      "k8s-ingress-dns"
+    ],
+    "expected_keywords": [
+      "prestop",
+      "5",
+      "10",
+      "kube-proxy"
+    ],
+    "reference_answer": "Add a lifecycle.preStop.exec sleep of 5 to 10 seconds so in-flight requests drain while kube-proxy removes endpoints.",
+    "expected_sections": [
+      "Diagnosing HTTP 502"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-105",
+    "query": "What AnyIO threadpool size does FastAPI use for plain def endpoints, and when should you use asyncio.to_thread?",
+    "category": "procedural",
+    "expected_doc_ids": [
+      "fastapi-production-guide"
+    ],
+    "expected_keywords": [
+      "40",
+      "to_thread",
+      "def"
+    ],
+    "reference_answer": "Plain def routes dispatch to AnyIO's default 40-thread worker pool; inside async def routes, wrap sync calls in await asyncio.to_thread().",
+    "expected_sections": [
+      "Event-Loop Starvation"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-106",
+    "query": "How do you prevent SQLAlchemy async connection exhaustion across multiple Uvicorn workers?",
+    "category": "procedural",
+    "expected_doc_ids": [
+      "fastapi-production-guide"
+    ],
+    "expected_keywords": [
+      "pool_size",
+      "uvicorn_workers",
+      "0.8",
+      "max_connections"
+    ],
+    "reference_answer": "Keep pool_size * uvicorn_workers <= 0.8 * max_connections on PostgreSQL or route through PgBouncer in transaction pooling mode.",
+    "expected_sections": [
+      "SQLAlchemy Async Connection"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-107",
+    "query": "What does the Communications Lead do during a SEV-1 incident, and what is the update cadence?",
+    "category": "procedural",
+    "expected_doc_ids": [
+      "incident-response-sop"
+    ],
+    "expected_keywords": [
+      "communications lead",
+      "#incident-status",
+      "15 minutes"
+    ],
+    "reference_answer": "Communications Lead updates #incident-status, internal status page, and support macros every 15 minutes during SEV-1.",
+    "expected_sections": [
+      "Incident Command Roles"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-108",
+    "query": "What four elements must every blameless postmortem include within 48 business hours?",
+    "category": "procedural",
+    "expected_doc_ids": [
+      "incident-response-sop"
+    ],
+    "expected_keywords": [
+      "timeline",
+      "error budget",
+      "5-whys",
+      "action items"
+    ],
+    "reference_answer": "Every SEV-1/SEV-2 postmortem requires UTC timeline, impact/error budget burned, 5-Whys root cause, and tracked preventive action items.",
+    "expected_sections": [
+      "Mitigation-First Principle"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-109",
+    "query": "What progressive canary traffic percentages does Argo Rollouts step through?",
+    "category": "procedural",
+    "expected_doc_ids": [
+      "cicd-canary-rollback"
+    ],
+    "expected_keywords": [
+      "5%",
+      "25%",
+      "50%",
+      "100%"
+    ],
+    "reference_answer": "Argo Rollouts steps through 5% -> 25% -> 50% -> 100% with automated metric analysis at each stage.",
+    "expected_sections": [
+      "Progressive Canary Rollout"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-110",
+    "query": "What Redis command safely scans keys by prefix without blocking clients?",
+    "category": "procedural",
+    "expected_doc_ids": [
+      "redis-cache-runbook"
+    ],
+    "expected_keywords": [
+      "scan",
+      "match",
+      "500"
+    ],
+    "reference_answer": "Use SCAN 0 MATCH <prefix>* COUNT 500 instead of KEYS *.",
+    "expected_sections": [
+      "Handling"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-111",
+    "query": "How does Redis singleflight locking work to stop cache stampedes?",
+    "category": "procedural",
+    "expected_doc_ids": [
+      "redis-cache-runbook"
+    ],
+    "expected_keywords": [
+      "set lock",
+      "nx px 5000",
+      "stale"
+    ],
+    "reference_answer": "Only one worker acquires SET lock:<key> 1 NX PX 5000 to recompute while peers wait with jittered backoff or serve stale data.",
+    "expected_sections": [
+      "Preventing Cache Stampede"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-112",
+    "query": "Why does PostgreSQL wait deadlock_timeout (1s) before checking for circular lock waits?",
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "postgres-replication-deadlocks"
+    ],
+    "expected_keywords": [
+      "deadlock_timeout",
+      "1s",
+      "pg_stat_activity"
+    ],
+    "reference_answer": "PostgreSQL checks circular lock waits every deadlock_timeout (default 1s) and aborts one transaction with SQLSTATE 40P01.",
+    "expected_sections": [
+      "Resolving Deadlocks"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-113",
+    "query": "What is the difference between Probabilistic Early Expiration (XFetch) and TTL jitter in cache stampede prevention?",
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "redis-cache-runbook"
+    ],
+    "expected_keywords": [
+      "xfetch",
+      "jitter",
+      "0.15"
+    ],
+    "reference_answer": "XFetch recomputes keys probabilistically before TTL expiry based on latency, whereas TTL jitter adds +/-15% random variance so batch keys do not expire together.",
+    "expected_sections": [
+      "Preventing Cache Stampede"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-114",
+    "query": "Which Prometheus labels are safe vs unsafe for RAG telemetry?",
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "observability-slo-guide"
+    ],
+    "expected_keywords": [
+      "strategy",
+      "model",
+      "status_code",
+      "user_id"
+    ],
+    "reference_answer": "Bounded labels like strategy, model, status_code, and cache_hit are safe; unbounded fields like user_id, query_text, and document_id belong in trace spans.",
+    "expected_sections": [
+      "High-Cardinality Label Pitfalls"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-115",
+    "query": "What are the five OpenTelemetry span names and latency SLOs for the RAG pipeline?",
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "observability-slo-guide"
+    ],
+    "expected_keywords": [
+      "rag.cache_lookup",
+      "rag.embed_query",
+      "rag.fusion_rerank",
+      "1800",
+      "50"
+    ],
+    "reference_answer": "Spans are rag.cache_lookup (<50ms p99), rag.embed_query, rag.retrieve_dense/sparse, rag.fusion_rerank, and rag.llm_generate (p95 <= 1800ms uncached).",
+    "expected_sections": [
+      "Golden Signals",
+      "Defining SLOs"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-116",
+    "query": "What is the difference between SEV-2 and SEV-3 incident definitions and acknowledgement SLAs?",
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "incident-response-sop"
+    ],
+    "expected_keywords": [
+      "sev-2",
+      "sev-3",
+      "15 minutes",
+      "4 hours"
+    ],
+    "reference_answer": "SEV-2 is major degradation (>5% errors or p95 >3x SLO) with 15-minute ack SLA; SEV-3 is minor/single-customer impact with 4-hour ack SLA.",
+    "expected_sections": [
+      "Severity Levels"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-117",
+    "query": "Why does the RAG Quality CI Gate assert hybrid_rrf_rerank MRR@5 >= dense_only MRR@5?",
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "cicd-canary-rollback"
+    ],
+    "expected_keywords": [
+      "monotonicity",
+      "mrr@5",
+      "dense_only"
+    ],
+    "reference_answer": "The monotonicity check confirms that sparse BM25 + RRF + reranking adds retrieval value rather than regressing behind dense-only search.",
+    "expected_sections": [
+      "Automated RAG Quality Regression"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-118",
+    "query": "Why can't Kubernetes readinessProbe failures alone replace livenessProbe?",
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "readinessprobe",
+      "endpoints",
+      "livenessprobe"
+    ],
+    "reference_answer": "readinessProbe removes pods from Service Endpoints without restarting them, whereas livenessProbe restarts wedged processes.",
+    "expected_sections": [
+      "Liveness vs Readiness"
+    ],
+    "unanswerable": false,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-119",
+    "query": "What triggers Pod eviction vs OOMKilled when container memory usage climbs?",
+    "category": "conceptual",
+    "expected_doc_ids": [
+      "k8s-pod-crashloop"
+    ],
+    "expected_keywords": [
+      "oomkilled",
+      "burstable",
+      "requests.memory"
+    ],
+    "reference_answer": "Exceeding limits.memory triggers kernel SIGKILL OOMKilled (Exit 137), while under-sized requests.memory causes Burstable QoS eviction under node pressure.",
+    "expected_sections": [
+      "Remediating OOMKilled"
+    ],
+    "unanswerable": false,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-120",
+    "query": "What exact Linux sysctl value should we set for net.ipv4.tcp_tw_reuse on EKS worker nodes?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-121",
+    "query": "How do we configure PostgreSQL logical replication slots with pgoutput for Debezium CDC?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-122",
+    "query": "What is the Redis Lua script timeout (lua-time-limit) default and how do we run SCRIPT KILL safely?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-123",
+    "query": "How do we configure ArgoCD ApplicationSet matrix generators for multi-cluster GitOps?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-124",
+    "query": "What Istio PeerAuthentication YAML enforces STRICT mTLS across a Kubernetes namespace?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-125",
+    "query": "How do we tune Prometheus remote_write max_shards and capacity for Cortex/Mimir ingestion?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-126",
+    "query": "How do we configure Karpenter NodePool consolidationPolicy WhenEmptyOrUnderutilized in EKS?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-127",
+    "query": "What FastAPI middleware enables Brotli compression with custom minimum_size thresholds?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-128",
+    "query": "How do we migrate PostgreSQL tables with pg_repack online without taking an ACCESS EXCLUSIVE lock?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-129",
+    "query": "How do we configure Redis Sentinel quorum and down-after-milliseconds for automatic failover?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-130",
+    "query": "What Helm chart hook weight ensures database migrations run before Deployment rollout?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-131",
+    "query": "How do we configure AWS NLB target group proxy_protocol_v2 with NGINX Ingress Controller?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-132",
+    "query": "What SQLAlchemy Alembic command stamps an existing database head without running migrations?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-133",
+    "query": "How do we configure OpenTelemetry Collector tail_sampling processor policies for error traces?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-134",
+    "query": "How do we set up GitHub Actions OIDC federation with AWS IAM roles without static access keys?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-135",
+    "query": "What PagerDuty Terraform resource configures multi-tier escalation_policy schedules?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-136",
+    "query": "How do we tune Linux hugepages (vm.nr_hugepages) for PostgreSQL shared_buffers?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-137",
+    "query": "How do we configure Cert-Manager ClusterIssuer with Route53 DNS-01 challenges?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-138",
+    "query": "What Envoy circuit_breakers max_pending_requests setting protects gRPC upstreams?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-139",
+    "query": "How do we configure Celery task_acks_late and Redis broker visibility_timeout for long jobs?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-140",
+    "query": "What Python uvicorn --ssl-keyfile and --ssl-certflags terminate TLS directly in Uvicorn?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-141",
+    "query": "How do we configure PostgreSQL pg_partman automatic monthly time-partition retention?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-142",
+    "query": "What Kubernetes NetworkPolicy blocks egress metadata access to 169.254.169.254?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-143",
+    "query": "How do we configure Redis ACL rules to restrict a read-only user to GET and MGET commands?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-144",
+    "query": "What Grafana Loki LogQL query computes 5xx rate from NGINX ingress JSON logs?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-145",
+    "query": "How do we configure Docker Buildx multi-arch linux/amd64 and linux/arm64 builds in CI?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-146",
+    "query": "How do we enable AWS RDS IAM database authentication tokens with asyncpg in Python?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-147",
+    "query": "What Kubernetes PodDisruptionBudget minAvailable prevents simultaneous node drain outages?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-148",
+    "query": "How do we configure RabbitMQ quorum queues and dead-letter exchanges for retry storms?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-149",
+    "query": "What NGINX rate-limiting limit_req_zone burst nodelay parameters protect login endpoints?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-150",
+    "query": "How do we configure AWS WAFv2 managed rule groups on an Application Load Balancer?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-151",
+    "query": "What PostgreSQL pgBouncer auth_type scram-sha-256 userlist.txt syntax is required?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-152",
+    "query": "How do we configure Kubernetes HorizontalPodAutoscaler behavior scaleDown stabilizationWindowSeconds?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-153",
+    "query": "What Python structlog processor masks credit card PANs before shipping to Datadog?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-154",
+    "query": "What temperature and hydration ratio produce an open crumb in sourdough country loaves?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-155",
+    "query": "How do I calculate compound interest with monthly contributions in Excel?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
+  },
+  {
+    "case_id": "eval-156",
+    "query": "What are the official rules for tie-breakers in a five-set Wimbledon tennis match?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "tune"
+  },
+  {
+    "case_id": "eval-157",
+    "query": "How do I replace the cabin air filter on a 2021 Honda Civic?",
+    "category": "out_of_scope",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "reference_answer": "Insufficient relevant runbook context found.",
+    "expected_sections": [],
+    "unanswerable": true,
+    "split": "held_out"
   }
 ]

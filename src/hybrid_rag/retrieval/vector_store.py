@@ -96,6 +96,12 @@ class InMemoryVectorStore(VectorStore):
     def __init__(self) -> None:
         self._chunks: dict[str, Chunk] = {}
         self._vectors: dict[str, np.ndarray] = {}
+        self._cached_ids: list[str] | None = None
+        self._cached_matrix: np.ndarray | None = None
+
+    def _invalidate_cache(self) -> None:
+        self._cached_ids = None
+        self._cached_matrix = None
 
     def upsert(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
         for chunk, vec in zip(chunks, embeddings, strict=True):
@@ -103,6 +109,7 @@ class InMemoryVectorStore(VectorStore):
             arr = np.asarray(vec, dtype=np.float32)
             norm = float(np.linalg.norm(arr))
             self._vectors[chunk.chunk_id] = arr / norm if norm > 0 else arr
+        self._invalidate_cache()
 
     def search(
         self,
@@ -112,18 +119,32 @@ class InMemoryVectorStore(VectorStore):
     ) -> list[tuple[Chunk, float]]:
         if not self._chunks:
             return []
-        ids = [cid for cid, chunk in self._chunks.items() if chunk_matches_filters(chunk, filters)]
-        if not ids:
-            return []
 
         q = np.asarray(query_vector, dtype=np.float32)
         q_norm = float(np.linalg.norm(q))
         if q_norm > 0:
             q = q / q_norm
 
-        mat = np.stack([self._vectors[cid] for cid in ids])
+        if not filters:
+            if self._cached_matrix is None or self._cached_ids is None:
+                self._cached_ids = list(self._chunks.keys())
+                self._cached_matrix = np.stack([self._vectors[cid] for cid in self._cached_ids])
+            ids = self._cached_ids
+            mat = self._cached_matrix
+        else:
+            ids = [cid for cid, chunk in self._chunks.items() if chunk_matches_filters(chunk, filters)]
+            if not ids:
+                return []
+            mat = np.stack([self._vectors[cid] for cid in ids])
+
         scores = mat @ q
-        top_idx = np.argsort(-scores)[:top_k]
+        n_top = min(top_k, len(scores))
+        if len(scores) > n_top * 4:
+            # argpartition is O(N) instead of O(N log N) for 5k-50k chunks
+            part_idx = np.argpartition(-scores, n_top - 1)[:n_top]
+            top_idx = part_idx[np.argsort(-scores[part_idx])]
+        else:
+            top_idx = np.argsort(-scores)[:n_top]
         return [(self._chunks[ids[i]], float(scores[i])) for i in top_idx]
 
     def count(self) -> int:
@@ -135,12 +156,15 @@ class InMemoryVectorStore(VectorStore):
     def clear(self) -> None:
         self._chunks.clear()
         self._vectors.clear()
+        self._invalidate_cache()
 
     def delete_by_doc_id(self, doc_id: str) -> int:
         to_remove = [cid for cid, chunk in self._chunks.items() if chunk.doc_id == doc_id]
         for cid in to_remove:
             self._chunks.pop(cid, None)
             self._vectors.pop(cid, None)
+        if to_remove:
+            self._invalidate_cache()
         return len(to_remove)
 
 
@@ -190,7 +214,7 @@ class QdrantVectorStore(VectorStore):
                     ),
                 )
 
-    def upsert(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
+    def upsert(self, chunks: list[Chunk], embeddings: list[list[float]], batch_size: int = 256) -> None:
         if not chunks:
             return
         points: list[qm.PointStruct] = []
@@ -208,7 +232,11 @@ class QdrantVectorStore(VectorStore):
                     payload=chunk.model_dump(),
                 )
             )
-        self.client.upsert(collection_name=self.collection_name, points=points)
+            if len(points) >= batch_size:
+                self.client.upsert(collection_name=self.collection_name, points=points)
+                points.clear()
+        if points:
+            self.client.upsert(collection_name=self.collection_name, points=points)
 
     def _build_qdrant_filter(self, filters: dict[str, str | list[str]] | None) -> qm.Filter | None:
         if not filters:

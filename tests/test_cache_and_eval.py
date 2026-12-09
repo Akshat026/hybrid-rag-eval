@@ -6,21 +6,42 @@ from pathlib import Path
 
 from hybrid_rag.cache import QdrantSemanticCache, RateLimiter, SemanticCache, SessionStore
 from hybrid_rag.config import PROJECT_ROOT, Settings
-from hybrid_rag.evaluation.judge import LLMJudge
+from hybrid_rag.evaluation.entailment import (
+    LexicalEntailmentScorer,
+    NLIEntailmentScorer,
+    build_entailment_scorer,
+    verify_citation_entailment,
+)
+from hybrid_rag.evaluation.judge import (
+    LLMJudge,
+    calibrate_judge,
+    cohens_kappa,
+    render_calibration_markdown,
+)
 from hybrid_rag.evaluation.metrics import (
+    bootstrap_ci,
     compute_context_recall,
     compute_faithfulness,
     mrr_at_k,
     ndcg_at_k,
+    paired_bootstrap_diff,
     recall_at_k,
     section_hit_at_k,
 )
-from hybrid_rag.evaluation.runner import check_regression_gate, compute_baseline_diffs, evaluate_strategy
+from hybrid_rag.evaluation.runner import (
+    calibrate_refusal_threshold,
+    check_regression_gate,
+    compute_baseline_diffs,
+    evaluate_strategy,
+    load_golden_dataset,
+)
 from hybrid_rag.evaluation.tuner import sweep_hyperparameters
 from hybrid_rag.generation.llm import LLMGeneration, LLMProvider
 from hybrid_rag.models import (
     AblationReport,
+    CaseEvalResult,
     Chunk,
+    ConfidenceInterval,
     Document,
     GoldenCase,
     QueryResponse,
@@ -268,6 +289,9 @@ def test_category_breakdown_section_hit_unanswerable_and_baseline_diff(tmp_path:
         save_path=tmp_path / "tuning.json",
     )
     assert len(trials) == 2
+    assert trials[0].tune_cases == 4
+    assert trials[0].held_out_cases == 4
+    assert trials[0].held_out_composite_score is not None
     assert (tmp_path / "tuning.json").exists()
 
 
@@ -304,3 +328,230 @@ def test_persistent_session_store_rate_limiter_and_qdrant_cache(tmp_path: Path):
     assert qcache.stats()["entries"] == 1
     assert qcache.clear() == 1
     qcache.close()
+
+
+def test_bootstrap_ci_refusal_curve_statistical_gate_and_golden_set(tmp_path: Path):
+    # Golden set non-saturation & split requirements (>=150 cases, >=20% unanswerable, both splits)
+    golden = load_golden_dataset(PROJECT_ROOT / "data" / "eval" / "golden_dataset.json")
+    assert len(golden) >= 150
+    unans = sum(1 for g in golden if g.unanswerable)
+    assert unans / len(golden) >= 0.20
+    assert any(g.split == "tune" for g in golden)
+    assert any(g.split == "held_out" for g in golden)
+
+    # Bootstrap & paired bootstrap
+    mean, lo, hi = bootstrap_ci([1.0, 0.5, 1.0, 0.0, 1.0, 0.5])
+    assert 0.0 <= lo <= mean <= hi <= 1.0
+    diff, d_lo, d_hi, p_non_neg = paired_bootstrap_diff([1.0, 1.0, 0.8, 0.9], [0.2, 0.3, 0.2, 0.1])
+    assert diff > 0.5 and d_lo > 0.0 and d_hi >= diff and p_non_neg == 1.0
+
+    # Refusal curve calibration cleanly separates low-score unanswerable from high-score answerable
+    cases_res = [
+        CaseEvalResult(
+            case_id=f"a-{i}", category="conceptual", split="held_out", query="q",
+            recall_at_k=1.0, precision_at_k=1.0, mrr_at_k=1.0, ndcg_at_k=1.0,
+            context_precision=1.0, context_recall=1.0, faithfulness=1.0, answer_relevance=0.8,
+            latency_ms=1.0, cost_usd=0.0, retrieved_doc_ids=["d"], answer_preview="ok",
+            top_score=0.85, unanswerable=False,
+        )
+        for i in range(4)
+    ] + [
+        CaseEvalResult(
+            case_id=f"u-{i}", category="out_of_scope", split="held_out", query="q",
+            recall_at_k=0.0, precision_at_k=0.0, mrr_at_k=0.0, ndcg_at_k=0.0,
+            context_precision=0.0, context_recall=0.0, faithfulness=0.0, answer_relevance=0.0,
+            latency_ms=1.0, cost_usd=0.0, retrieved_doc_ids=["d"], answer_preview="no",
+            top_score=0.25, unanswerable=True, refused_correctly=False,
+        )
+        for i in range(4)
+    ]
+    summary = StrategySummary(
+        strategy="hybrid_rrf_rerank", num_cases=4,
+        recall_at_k=1.0, precision_at_k=1.0, mrr_at_k=1.0, ndcg_at_k=1.0,
+        context_precision=1.0, context_recall=1.0, faithfulness=1.0, answer_relevance=0.8,
+        p50_latency_ms=1.0, p95_latency_ms=1.0, avg_cost_usd=0.0,
+        cases=cases_res,
+    )
+    cal = calibrate_refusal_threshold(summary)
+    assert cal is not None
+    assert cal.best_f1 == 1.0
+    assert 0.25 < cal.best_threshold <= 0.85
+
+    # Statistically significant gate tolerates noise within 95% CI, fails when 95% CI is strictly below threshold
+    thresholds = tmp_path / "stat_thresholds.yaml"
+    thresholds.write_text(
+        """
+default_strategy: hybrid_rrf_rerank
+thresholds:
+  min_recall_at_k: 0.90
+require_hybrid_beats_dense_mrr: true
+require_statistically_significant_regression: true
+""",
+        encoding="utf-8",
+    )
+    noisy_hybrid = summary.model_copy(
+        update={
+            "recall_at_k": 0.88,
+            "mrr_at_k": 0.85,
+            "confidence_intervals": {"recall_at_k": ConfidenceInterval(mean=0.88, ci_low=0.82, ci_high=0.94, n=20)},
+            "cases": [cases_res[0].model_copy(update={"mrr_at_k": 0.5}), cases_res[1].model_copy(update={"mrr_at_k": 1.0})],
+        }
+    )
+    dense_tie = summary.model_copy(
+        update={
+            "strategy": "dense_only",
+            "mrr_at_k": 0.90,
+            "cases": [cases_res[0].model_copy(update={"mrr_at_k": 1.0}), cases_res[1].model_copy(update={"mrr_at_k": 0.8})],
+        }
+    )
+    report_noise = AblationReport(
+        timestamp_utc="2026-12-09T00:00:00Z",
+        embedding_backend="tfidf", reranker_backend="lexical", llm_provider="mock", top_k=5,
+        summaries=[dense_tie, noisy_hybrid],
+    )
+    gate_noise = check_regression_gate(report_noise, thresholds)
+    assert gate_noise.passed is True
+    assert len(gate_noise.notes) >= 1
+
+    sig_bad_hybrid = noisy_hybrid.model_copy(
+        update={
+            "recall_at_k": 0.70,
+            "confidence_intervals": {"recall_at_k": ConfidenceInterval(mean=0.70, ci_low=0.60, ci_high=0.80, n=20)},
+        }
+    )
+    gate_fail = check_regression_gate(report_noise.model_copy(update={"summaries": [dense_tie, sig_bad_hybrid]}), thresholds)
+    assert gate_fail.passed is False
+
+
+def test_citation_entailment_lexical_nli_and_pipeline():
+    rc0 = _make_rc(
+        "k8s-pod-crashloop#c0",
+        "k8s-pod-crashloop",
+        "Exit Code 137 indicates the Linux OOM killer sent SIGKILL because limits.memory was exceeded.",
+    )
+    rc1 = _make_rc(
+        "k8s-ingress-dns#c1",
+        "k8s-ingress-dns",
+        "Configure uvicorn --timeout-keep-alive 75 so it exceeds the 60s ingress keepalive.",
+    )
+
+    lex = LexicalEntailmentScorer()
+    assert lex.score(rc0.chunk.text, "Exit Code 137 means the Linux OOM killer sent SIGKILL.") >= 0.45
+    assert lex.score(rc0.chunk.text, "Exit Code 139 means the Linux OOM killer sent SIGKILL.") < 0.45
+
+    answer = (
+        "Exit Code 137 indicates the Linux OOM killer sent SIGKILL [k8s-pod-crashloop#c0].\n"
+        "Set uvicorn --timeout-keep-alive 15 to avoid resets [k8s-ingress-dns#c1]."
+    )
+    entailed, unentailed, rate, details = verify_citation_entailment(answer, [rc0, rc1], scorer=lex)
+    assert "k8s-pod-crashloop#c0" in entailed
+    assert "k8s-ingress-dns#c1" in unentailed
+    assert rate == 0.5
+    assert len(details) == 2
+
+    # Mocked NLI CrossEncoder softmax + scalar paths
+    class _FakeCrossEncoder:
+        def __init__(self, output):
+            self.output = output
+
+        def predict(self, pairs, show_progress_bar=False):
+            return [self.output]
+
+    nli = build_entailment_scorer("nli")
+    assert isinstance(nli, NLIEntailmentScorer)
+    nli._model = _FakeCrossEncoder([0.1, 3.2, 0.2])  # high entailment logit (index 1)
+    assert nli.score("premise", "hypothesis") > 0.85
+    nli._model = _FakeCrossEncoder([3.2, 0.1, 0.2])  # high contradiction logit
+    assert nli.score("premise", "hypothesis") < 0.15
+
+    # Pipeline populates unentailed_citations and citation_entailment_rate when answer changes numbers
+    class _HallucinatingLLM(LLMProvider):
+        model_name = "hallucinating-test"
+
+        def generate(self, query: str, chunks: list[RetrievedChunk], history=None) -> LLMGeneration:
+            cid = chunks[0].chunk.chunk_id
+            return LLMGeneration(
+                answer=f"Exit Code 139 caused OOMKilled when memory limits failed [{cid}].",
+                model_used=self.model_name,
+                prompt_tokens=20,
+                completion_tokens=12,
+            )
+
+    settings = Settings(
+        embedding_backend="tfidf",
+        reranker_backend="lexical",
+        vector_store_backend="memory",
+        cache_enabled=False,
+        entailment_check_enabled=True,
+    )
+    pipeline = HybridRAGPipeline(settings=settings, llm=_HallucinatingLLM())
+    pipeline.ingest_documents(
+        [
+            Document(
+                doc_id="k8s-pod-crashloop",
+                title="CrashLoop",
+                source="test.md",
+                content="# OOM\nExit Code 137 indicates the Linux OOM killer sent SIGKILL for memory limits.",
+            )
+        ],
+        rebuild=True,
+    )
+    from hybrid_rag.models import QueryRequest
+
+    resp = pipeline.query(QueryRequest(query="Exit Code OOMKilled memory limits", strategy="hybrid_rrf", top_k=3))
+    assert resp.citations
+    assert resp.unentailed_citations == resp.citations
+    assert resp.citation_entailment_rate == 0.0
+
+
+def test_judge_calibration_suite_and_kappa(tmp_path: Path):
+    assert cohens_kappa([True, True, False, False], [True, True, False, False]) == 1.0
+    assert cohens_kappa([True, True, False, False], [False, False, True, True]) == -1.0
+    assert cohens_kappa([], []) == 0.0
+
+    cal_path = PROJECT_ROOT / "data" / "eval" / "judge_calibration_set.json"
+    offline_report = calibrate_judge(
+        judge_or_llm=None,
+        calibration_path=cal_path,
+        embedder=FastHashEmbedder(),
+        threshold=0.60,
+    )
+    assert offline_report.num_cases >= 50
+    assert offline_report.fallback_count == offline_report.num_cases
+    # Entailment-aware offline fallback should beat pure lexical heuristic on wrong-number hallucinations
+    assert offline_report.faithfulness_kappa >= offline_report.heuristic_kappa
+
+    class _ScriptedJudgeLLM(LLMProvider):
+        model_name = "scripted-judge"
+
+        def generate(self, query: str, chunks: list[RetrievedChunk], history=None) -> LLMGeneration:
+            # Ground-truth check matching whether context contains the exact numbers/claims from assistant answer
+            # Extract Assistant Answer block and compare against calibration ground truth logic via case structure
+            import re
+
+            ans_match = re.search(r"Assistant Answer:\s*(.+?)\n\nRetrieved Context:", query, re.DOTALL)
+            ans = ans_match.group(1) if ans_match else ""
+            bad_markers = ("139", "--crashed-only", "hostPath", " 15 ", "MULTITHREAD", "16 Gunicorn", "Truncate pg_locks", "synchronous_commit", "8 worker threads", "noeviction for pure caches", "30 minutes", "optional unless finance", "24h burn rate", "administr", "web.enable-admin-api", "1% to 100%", "Drop deprecated", "Delete all", "increase ndots to 10", "singleton", "cache stampedes", "FLUSHALL", "50000", "99.9% SLOs", "TLS private keys")
+            faithful = 0.1 if any(m.lower() in ans.lower() for m in bad_markers) else 0.95
+            relevant = 0.1 if any(m in ans for m in ("cache stampedes", "99.9% SLOs")) else 0.9
+            return LLMGeneration(
+                answer=f'{{"faithfulness": {faithful}, "answer_relevance": {relevant}, "reason": "scripted"}}',
+                model_used=self.model_name,
+                prompt_tokens=50,
+                completion_tokens=20,
+            )
+
+    out_json = tmp_path / "cal_report.json"
+    report = calibrate_judge(
+        judge_or_llm=_ScriptedJudgeLLM(),
+        calibration_path=cal_path,
+        embedder=FastHashEmbedder(),
+        save_path=out_json,
+    )
+    assert out_json.exists()
+    assert report.fallback_count == 0
+    assert report.faithfulness_agreement >= 0.95
+    assert report.faithfulness_kappa >= 0.90
+    md = render_calibration_markdown(report)
+    assert "LLM Judge Calibration" in md
+    assert "wrong_number" in md
