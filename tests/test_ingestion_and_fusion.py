@@ -340,3 +340,58 @@ def test_qdrant_disk_persistence_and_bm25_hydration(tmp_path: Path):
     resp = p2.query(QueryRequest(query="SQLSTATE 40P01", strategy="hybrid_rrf_rerank", top_k=1))
     assert resp.retrieved_chunks[0].chunk.doc_id == "persist-doc"
     p2.vector_store.client.close()
+
+
+def test_token_chunk_unit_html_loader_rich_filters_and_qdrant_sparse():
+    # Token-based chunking
+    doc = Document(
+        doc_id="tok-doc",
+        title="Token Runbook",
+        source="tok.md",
+        metadata={"owner": "Platform SRE Team", "service_scope": "EKS 1.30 CoreDNS"},
+        content="# Token Runbook\n" + ("kubectl describe pod OOMKilled limits.memory " * 30),
+    )
+    tok_chunks = chunk_document(doc, chunk_size=40, chunk_overlap=8, chunk_unit="tokens")
+    assert len(tok_chunks) >= 2
+
+    # HTML document loader
+    html_bytes = b"<html><head><title>Edge Guide</title><script>var secret=1;</script></head><body><h1>Edge Guide</h1><p>Fix HTTP 502 keep-alive.</p></body></html>"
+    html_doc = load_document_from_bytes("edge.html", html_bytes)
+    assert html_doc.doc_type == "html"
+    assert html_doc.title == "Edge Guide"
+    assert "Fix HTTP 502 keep-alive." in html_doc.content
+    assert "secret" not in html_doc.content
+
+    # Richer metadata filters (list IN + __contains) + Qdrant native sparse vectors
+    settings = Settings(
+        embedding_backend="tfidf",
+        reranker_backend="lexical",
+        vector_store_backend="qdrant",
+        qdrant_path=":memory:",
+        qdrant_sparse_enabled=True,
+        cache_enabled=True,
+        cache_backend="qdrant",
+    )
+    pipeline = HybridRAGPipeline(settings=settings)
+    doc2 = Document(
+        doc_id="pg-doc",
+        title="Postgres Runbook",
+        source="pg.md",
+        metadata={"owner": "DBRE", "service_scope": "PostgreSQL 16 Primary"},
+        content="# Postgres Runbook\nSQLSTATE 40P01 deadlock troubleshooting.",
+    )
+    pipeline.ingest_documents([doc, doc2], rebuild=True)
+
+    resp_in = pipeline.query(
+        QueryRequest(query="OOMKilled", strategy="hybrid_rrf_rerank", filters={"doc_id": ["tok-doc", "other"]})
+    )
+    assert resp_in.retrieved_chunks and all(rc.chunk.doc_id == "tok-doc" for rc in resp_in.retrieved_chunks)
+
+    resp_contains = pipeline.query(
+        QueryRequest(
+            query="40P01 deadlock",
+            strategy="hybrid_rrf",
+            filters={"service_scope__contains": "PostgreSQL"},
+        )
+    )
+    assert resp_contains.retrieved_chunks and all(rc.chunk.doc_id == "pg-doc" for rc in resp_contains.retrieved_chunks)

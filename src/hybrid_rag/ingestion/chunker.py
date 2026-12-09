@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import re
+from typing import Literal
 
 from hybrid_rag.models import Chunk, Document
 
 _HEADER_RE = re.compile(r"^(#{1,4})\s+(.+)$", re.MULTILINE)
 _FENCE_RE = re.compile(r"^\s*```")
 _TABLE_ROW_RE = re.compile(r"^\s*\|")
+_TOKEN_RE = re.compile(r"\w+|[^\w\s]")
+
+
+def _measure_size(text: str, chunk_unit: Literal["chars", "tokens"] = "chars") -> int:
+    if chunk_unit == "tokens":
+        return len(_TOKEN_RE.findall(text))
+    return len(text)
 
 
 def _split_by_sections(text: str, default_section: str) -> list[tuple[str, str, int]]:
@@ -135,14 +143,21 @@ def _window_text(text: str, chunk_size: int, overlap: int) -> list[tuple[str, in
     return windows
 
 
-def _chunk_section_blocks(body: str, chunk_size: int, chunk_overlap: int) -> list[tuple[str, int, int]]:
+def _chunk_section_blocks(
+    body: str,
+    chunk_size: int,
+    chunk_overlap: int,
+    chunk_unit: Literal["chars", "tokens"] = "chars",
+) -> list[tuple[str, int, int]]:
     """Pack structural blocks into chunks while keeping fenced code and tables intact."""
-    if len(body) <= chunk_size:
+    if _measure_size(body, chunk_unit) <= chunk_size:
         return [(body, 0, len(body))]
 
     blocks = _split_structural_blocks(body)
     if not blocks:
-        return _window_text(body, chunk_size, chunk_overlap)
+        char_size = chunk_size * 4 if chunk_unit == "tokens" else chunk_size
+        char_overlap = chunk_overlap * 4 if chunk_unit == "tokens" else chunk_overlap
+        return _window_text(body, char_size, char_overlap)
 
     results: list[tuple[str, int, int]] = []
     cur_parts: list[str] = []
@@ -158,15 +173,13 @@ def _chunk_section_blocks(body: str, chunk_size: int, chunk_overlap: int) -> lis
         cur_end = 0
 
     atomic_limit = max(chunk_size * 3, chunk_size + 256)
+    char_window = chunk_size * 4 if chunk_unit == "tokens" else chunk_size
+    char_overlap = chunk_overlap * 4 if chunk_unit == "tokens" else chunk_overlap
 
     for block_text, rel_start, rel_end, is_atomic in blocks:
-        candidate_len = (
-            (sum(len(p) for p in cur_parts) + 2 * len(cur_parts) + len(block_text))
-            if cur_parts
-            else len(block_text)
-        )
+        candidate_text = "\n\n".join([*cur_parts, block_text]) if cur_parts else block_text
 
-        if candidate_len <= chunk_size:
+        if _measure_size(candidate_text, chunk_unit) <= chunk_size:
             if cur_start is None:
                 cur_start = rel_start
             cur_parts.append(block_text)
@@ -175,14 +188,14 @@ def _chunk_section_blocks(body: str, chunk_size: int, chunk_overlap: int) -> lis
 
         _flush()
 
-        if is_atomic and len(block_text) <= atomic_limit:
+        if is_atomic and _measure_size(block_text, chunk_unit) <= atomic_limit:
             results.append((block_text, rel_start, rel_end))
-        elif len(block_text) <= chunk_size:
+        elif _measure_size(block_text, chunk_unit) <= chunk_size:
             cur_parts = [block_text]
             cur_start = rel_start
             cur_end = rel_end
         else:
-            for sub_text, sub_start, sub_end in _window_text(block_text, chunk_size, chunk_overlap):
+            for sub_text, sub_start, sub_end in _window_text(block_text, char_window, char_overlap):
                 results.append((sub_text, rel_start + sub_start, rel_start + sub_end))
 
     _flush()
@@ -193,6 +206,7 @@ def chunk_document(
     doc: Document,
     chunk_size: int = 450,
     chunk_overlap: int = 80,
+    chunk_unit: Literal["chars", "tokens"] = "chars",
 ) -> list[Chunk]:
     """Chunk a document preserving Markdown section headers, code blocks, tables, and metadata."""
     sections = _split_by_sections(doc.content, default_section=doc.title)
@@ -203,7 +217,12 @@ def chunk_document(
         doc_meta["doc_type"] = doc.doc_type
 
     for section_title, body, sec_offset in sections:
-        for snippet, rel_start, rel_end in _chunk_section_blocks(body, chunk_size, chunk_overlap):
+        for snippet, rel_start, rel_end in _chunk_section_blocks(
+            body,
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+            chunk_unit=chunk_unit,
+        ):
             chunks.append(
                 Chunk(
                     chunk_id=f"{doc.doc_id}#c{chunk_idx}",
@@ -227,9 +246,12 @@ def chunk_documents(
     docs: list[Document],
     chunk_size: int = 450,
     chunk_overlap: int = 80,
+    chunk_unit: Literal["chars", "tokens"] = "chars",
 ) -> list[Chunk]:
     """Chunk a batch of documents."""
     all_chunks: list[Chunk] = []
     for doc in docs:
-        all_chunks.extend(chunk_document(doc, chunk_size=chunk_size, chunk_overlap=chunk_overlap))
+        all_chunks.extend(
+            chunk_document(doc, chunk_size=chunk_size, chunk_overlap=chunk_overlap, chunk_unit=chunk_unit)
+        )
     return all_chunks

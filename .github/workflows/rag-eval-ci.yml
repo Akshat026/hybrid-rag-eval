@@ -28,8 +28,11 @@ jobs:
       - name: Run linter (ruff)
         run: ruff check src tests
 
-      - name: Run unit & API integration tests
-        run: pytest -v
+      - name: Run static type check (mypy)
+        run: mypy src
+
+      - name: Run unit & API integration tests with coverage gate
+        run: pytest -v --cov=hybrid_rag --cov-report=term-missing --cov-fail-under=80
 
       - name: Run 4-way RAG ablation & regression gate
         run: |

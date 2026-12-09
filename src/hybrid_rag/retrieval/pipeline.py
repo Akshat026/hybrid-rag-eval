@@ -5,9 +5,10 @@ from __future__ import annotations
 import hashlib
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 
-from hybrid_rag.cache import SemanticCache
+from hybrid_rag.cache import QdrantSemanticCache, SemanticCache
 from hybrid_rag.config import Settings, estimate_cost_usd
 from hybrid_rag.generation import LLMProvider, build_llm_provider
 from hybrid_rag.generation.llm import SYSTEM_PROMPT, _build_context_block, _estimate_tokens
@@ -42,7 +43,7 @@ class HybridRAGPipeline:
         bm25: BM25Retriever | SQLiteFTS5Retriever | None = None,
         reranker: Reranker | None = None,
         llm: LLMProvider | None = None,
-        cache: SemanticCache | None = None,
+        cache: SemanticCache | QdrantSemanticCache | None = None,
     ) -> None:
         self.settings = settings or Settings()
         self.embedder = embedder or build_embedder(
@@ -59,6 +60,7 @@ class HybridRAGPipeline:
                 path=self.settings.qdrant_path,
                 url=self.settings.qdrant_url,
                 api_key=self.settings.qdrant_api_key,
+                enable_sparse=self.settings.qdrant_sparse_enabled,
             )
         else:
             self.vector_store = InMemoryVectorStore()
@@ -72,17 +74,34 @@ class HybridRAGPipeline:
             self.settings.reranker_model,
         )
         self.llm = llm or build_llm_provider(self.settings)
-        self.cache = cache or (
-            SemanticCache(
+        if cache is not None:
+            self.cache: SemanticCache | QdrantSemanticCache | None = cache
+        elif not self.settings.cache_enabled:
+            self.cache = None
+        elif self.settings.cache_backend == "qdrant":
+            cache_qdrant_path = (
+                ":memory:"
+                if self.settings.qdrant_path == ":memory:"
+                else str(Path(self.settings.qdrant_path).with_name("qdrant_cache_db"))
+            )
+            self.cache = QdrantSemanticCache(
+                vector_size=self.embedder.dimension,
+                collection_name=f"{self.settings.qdrant_collection}_cache",
+                similarity_threshold=self.settings.cache_similarity_threshold,
+                namespace=self._cache_namespace(),
+                ttl_seconds=self.settings.cache_ttl_seconds,
+                path=cache_qdrant_path,
+                url=self.settings.qdrant_url,
+                api_key=self.settings.qdrant_api_key,
+            )
+        else:
+            self.cache = SemanticCache(
                 db_path=self.settings.cache_db_path,
                 similarity_threshold=self.settings.cache_similarity_threshold,
                 namespace=self._cache_namespace(),
                 ttl_seconds=self.settings.cache_ttl_seconds,
                 max_entries=self.settings.cache_max_entries,
             )
-            if self.settings.cache_enabled
-            else None
-        )
 
     def _cache_namespace(self) -> str:
         """Build a cache namespace isolating entries by active embedding, reranker, and LLM config."""
@@ -126,13 +145,18 @@ class HybridRAGPipeline:
             docs,
             chunk_size=self.settings.chunk_size,
             chunk_overlap=self.settings.chunk_overlap,
+            chunk_unit=self.settings.chunk_unit,
         )
         if not chunks:
             if not rebuild and self.settings.vector_store_backend == "qdrant" and self.settings.qdrant_path != ":memory:":
                 self.bm25.save(self.settings.bm25_index_path)
             return 0
 
-        embeddings = self.embedder.embed_documents([c.text for c in chunks])
+        texts_to_embed = [
+            f"{c.title} | {c.section}\n{c.text}" if self.settings.contextual_embeddings else c.text
+            for c in chunks
+        ]
+        embeddings = self.embedder.embed_documents(texts_to_embed)
         self.vector_store.upsert(chunks, embeddings)
         if rebuild:
             self.bm25.index_chunks(chunks)
@@ -164,7 +188,7 @@ class HybridRAGPipeline:
         strategy: RetrievalStrategy = "hybrid_rrf_rerank",
         top_k: int | None = None,
         query_vector: list[float] | None = None,
-        filters: dict[str, str] | None = None,
+        filters: dict[str, str | list[str]] | None = None,
         expand_query: bool | None = None,
     ) -> tuple[list[RetrievedChunk], StageLatency]:
         """Execute retrieval according to the requested strategy and return stage timings."""
@@ -180,6 +204,31 @@ class HybridRAGPipeline:
             t0 = time.perf_counter()
             retrieval_vector = self.embedder.embed_query(retrieval_query)
             lat.embed_query_ms = round((time.perf_counter() - t0) * 1000, 3)
+
+        if (
+            self.settings.qdrant_sparse_enabled
+            and isinstance(self.vector_store, QdrantVectorStore)
+            and self.vector_store.enable_sparse
+            and strategy in {"hybrid_rrf", "hybrid_rrf_rerank"}
+        ):
+            t0 = time.perf_counter()
+            native_hits = self.vector_store.hybrid_search(
+                query_vector=retrieval_vector or [],
+                query_text=retrieval_query,
+                top_k=cand_k if strategy == "hybrid_rrf_rerank" else k,
+                filters=filters,
+            )
+            lat.fusion_ms = round((time.perf_counter() - t0) * 1000, 3)
+            fused = [
+                RetrievedChunk(chunk=chunk, final_score=round(score, 6), rrf_score=round(score, 6))
+                for chunk, score in native_hits
+            ]
+            if strategy == "hybrid_rrf":
+                return fused[:k], lat
+            t0 = time.perf_counter()
+            reranked = self.reranker.rerank(query, fused, top_k=k)
+            lat.rerank_ms = round((time.perf_counter() - t0) * 1000, 3)
+            return reranked, lat
 
         dense_results: list[tuple[Chunk, float]] = []
         sparse_results: list[tuple[Chunk, float]] = []
@@ -245,7 +294,7 @@ class HybridRAGPipeline:
         list[RetrievedChunk],
         StageLatency,
         list[float] | None,
-        dict[str, str],
+        dict[str, str | list[str]],
         str | None,
         str | None,
         float,
@@ -264,7 +313,7 @@ class HybridRAGPipeline:
         expanded_query = retrieval_query if retrieval_query != effective_query else None
         effective_min_score = request.min_score if request.min_score is not None else self.settings.min_relevance_score
 
-        cache_filters: dict[str, str] = dict(request.filters or {})
+        cache_filters: dict[str, str | list[str]] = dict(request.filters or {})
         cache_filters["__expand"] = str(should_expand)
         if effective_min_score is not None:
             cache_filters["__min_score"] = str(effective_min_score)
@@ -355,7 +404,7 @@ class HybridRAGPipeline:
         completion_tokens: int,
         lat: StageLatency,
         query_vector: list[float] | None,
-        cache_filters: dict[str, str],
+        cache_filters: dict[str, str | list[str]],
         condensed_query: str | None,
         expanded_query: str | None,
     ) -> QueryResponse:
@@ -503,12 +552,125 @@ class HybridRAGPipeline:
         )
         yield {"event": "done", "data": response.model_dump()}
 
-    def corpus_summary(self) -> list[dict[str, str | int | dict[str, str]]]:
+    async def aquery(self, request: QueryRequest) -> QueryResponse:
+        """Async RAG flow using non-blocking LLM generation."""
+        import asyncio
+
+        ready, chunks, lat, query_vector, cache_filters, condensed_query, expanded_query, t_start = (
+            await asyncio.to_thread(self._prepare_query, request)
+        )
+        if ready is not None:
+            return ready
+
+        trimmed_history = request.history[-self.settings.max_history_turns :] if request.history else None
+        t0 = time.perf_counter()
+        gen = (
+            await self.llm.agenerate(request.query, chunks, history=trimmed_history)
+            if trimmed_history
+            else await self.llm.agenerate(request.query, chunks)
+        )
+        lat.generation_ms = round((time.perf_counter() - t0) * 1000, 3)
+        lat.total_ms = round((time.perf_counter() - t_start) * 1000, 3)
+
+        return await asyncio.to_thread(
+            self._finalize_response,
+            request,
+            chunks,
+            gen.answer,
+            gen.model_used,
+            gen.prompt_tokens,
+            gen.completion_tokens,
+            lat,
+            query_vector,
+            cache_filters,
+            condensed_query,
+            expanded_query,
+        )
+
+    async def aquery_stream(self, request: QueryRequest) -> AsyncIterator[dict[str, object]]:
+        """Async SSE stream yielding retrieval metadata, token deltas, and final QueryResponse."""
+        import asyncio
+
+        ready, chunks, lat, query_vector, cache_filters, condensed_query, expanded_query, t_start = (
+            await asyncio.to_thread(self._prepare_query, request)
+        )
+
+        yield {
+            "event": "metadata",
+            "data": {
+                "query": request.query,
+                "condensed_query": condensed_query,
+                "expanded_query": expanded_query,
+                "session_id": request.session_id,
+                "strategy": request.strategy,
+                "cache_hit": ready.cache_hit if ready is not None else False,
+                "cache_similarity": ready.cache_similarity if ready is not None else None,
+                "insufficient_context": ready.insufficient_context if ready is not None else False,
+                "retrieved_chunks": [rc.model_dump() for rc in chunks],
+                "latency": lat.model_dump(),
+            },
+        }
+
+        if ready is not None:
+            if ready.answer:
+                yield {"event": "token", "data": {"text": ready.answer}}
+            yield {"event": "done", "data": ready.model_dump()}
+            return
+
+        trimmed_history = request.history[-self.settings.max_history_turns :] if request.history else None
+        t0 = time.perf_counter()
+        answer_parts: list[str] = []
+        stream_iter = (
+            self.llm.astream_generate(request.query, chunks, history=trimmed_history)
+            if trimmed_history
+            else self.llm.astream_generate(request.query, chunks)
+        )
+        async for delta in stream_iter:
+            if delta:
+                answer_parts.append(delta)
+                yield {"event": "token", "data": {"text": delta}}
+
+        answer = "".join(answer_parts).strip() or "No answer generated."
+        lat.generation_ms = round((time.perf_counter() - t0) * 1000, 3)
+        lat.total_ms = round((time.perf_counter() - t_start) * 1000, 3)
+
+        model_used = {
+            "mock": "mock",
+            "gemini": self.settings.gemini_model,
+            "openai": self.settings.openai_model,
+            "ollama": "ollama",
+        }.get(self.settings.llm_provider, self.settings.llm_provider)
+        if not (
+            (self.settings.llm_provider == "gemini" and self.settings.gemini_api_key)
+            or (self.settings.llm_provider == "openai" and self.settings.openai_api_key)
+            or self.settings.llm_provider == "ollama"
+        ):
+            model_used = getattr(self.llm, "model", "mock") if self.settings.llm_provider != "mock" else "mock"
+
+        prompt_text = f"{SYSTEM_PROMPT}\n\n{request.query}\n\n{_build_context_block(chunks)}"
+        response = await asyncio.to_thread(
+            self._finalize_response,
+            request,
+            chunks,
+            answer,
+            model_used,
+            _estimate_tokens(prompt_text),
+            _estimate_tokens(answer),
+            lat,
+            query_vector,
+            cache_filters,
+            condensed_query,
+            expanded_query,
+        )
+        yield {"event": "done", "data": response.model_dump()}
+
+    def corpus_summary(self) -> list[dict[str, object]]:
         """Summarize indexed documents, chunk counts, and metadata."""
-        by_doc: dict[str, dict[str, str | int | dict[str, str]]] = {}
+        by_doc: dict[str, dict[str, object]] = {}
+        chunk_counts: dict[str, int] = {}
         for chunk in self.bm25.chunks or self.vector_store.list_chunks():
-            entry = by_doc.get(chunk.doc_id)
-            if entry is None:
+            chunk_counts[chunk.doc_id] = chunk_counts.get(chunk.doc_id, 0) + 1
+            if chunk.doc_id not in by_doc:
                 by_doc[chunk.doc_id] = {
                     "doc_id": chunk.doc_id,
                     "title": chunk.title,
@@ -517,5 +679,5 @@ class HybridRAGPipeline:
                     "metadata": dict(chunk.metadata),
                 }
             else:
-                entry["chunks"] = int(entry["chunks"]) + 1
+                by_doc[chunk.doc_id]["chunks"] = chunk_counts[chunk.doc_id]
         return sorted(by_doc.values(), key=lambda x: str(x["doc_id"]))

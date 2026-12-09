@@ -78,7 +78,7 @@ class QueryRequest(BaseModel):
     strategy: RetrievalStrategy = "hybrid_rrf_rerank"
     top_k: int = Field(default=5, ge=1, le=20)
     use_cache: bool = True
-    filters: dict[str, str] | None = None
+    filters: dict[str, str | list[str]] | None = None
     min_score: float | None = None
     expand_query: bool | None = None
     history: list[ChatTurn] = Field(default_factory=list)

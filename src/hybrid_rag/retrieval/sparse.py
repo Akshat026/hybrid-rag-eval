@@ -76,7 +76,7 @@ class BM25Retriever:
         self,
         query: str,
         top_k: int = 20,
-        filters: dict[str, str] | None = None,
+        filters: dict[str, str | list[str]] | None = None,
     ) -> list[tuple[Chunk, float]]:
         """Return top_k (Chunk, bm25_score) pairs sorted descending."""
         if not self._bm25 or not self._chunks:
@@ -201,7 +201,7 @@ class SQLiteFTS5Retriever:
         self,
         query: str,
         top_k: int = 20,
-        filters: dict[str, str] | None = None,
+        filters: dict[str, str | list[str]] | None = None,
     ) -> list[tuple[Chunk, float]]:
         """Return top_k (Chunk, bm25_score) pairs using SQLite FTS5 bm25()."""
         q_tokens = tokenize_technical(query)

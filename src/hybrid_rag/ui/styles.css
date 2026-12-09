@@ -501,3 +501,46 @@ th {
 .chat-msg.assistant {
   border-left: 3px solid var(--purple);
 }
+
+.answer-box pre {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  margin: 8px 0;
+}
+
+.answer-box code {
+  font-family: var(--mono);
+  font-size: 0.84em;
+  background: rgba(148, 163, 184, 0.14);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.answer-box pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.citation-tag, .inline-cite-btn {
+  cursor: pointer;
+}
+
+.inline-cite-btn {
+  font-family: var(--mono);
+  font-size: 0.78em;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(79, 140, 255, 0.18);
+  border: 1px solid rgba(79, 140, 255, 0.4);
+  color: #93c5fd;
+}
+
+.chunk-card.highlight-chunk {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(79, 140, 255, 0.35);
+}

@@ -133,7 +133,14 @@
               <h2>4-Way Retrieval Ablation &amp; Regression CI Gate</h2>
               <p class="subtitle">Compares Dense Only, BM25 Sparse Only, Hybrid RRF, and Hybrid RRF + Reranker on the 24-case golden dataset.</p>
             </div>
-            <button id="run-eval-btn" class="btn btn-primary" type="button">Run Full Ablation Benchmark</button>
+            <div class="btn-group">
+              <label class="checkbox-label" style="padding-bottom:0;">
+                <input id="use-judge-checkbox" type="checkbox" />
+                Use LLM Judge
+              </label>
+              <button id="run-tune-btn" class="btn btn-secondary" type="button">Run Param Sweep</button>
+              <button id="run-eval-btn" class="btn btn-primary" type="button">Run Full Ablation Benchmark</button>
+            </div>
           </div>
           <div id="gate-banner" class="gate-banner hidden"></div>
           <div id="eval-empty" class="empty-state">Loading latest evaluation report...</div>
@@ -224,6 +231,30 @@
                 <tbody></tbody>
               </table>
             </div>
+
+            <div class="drilldown-header" style="margin-top:18px;">
+              <h3>Hyperparameter Sweep Results</h3>
+              <span class="label-muted">Ranked by composite Recall/MRR/Context/Faithfulness</span>
+            </div>
+            <div class="table-wrap">
+              <table id="tuning-table">
+                <thead>
+                  <tr>
+                    <th>Chunk Size</th>
+                    <th>Overlap</th>
+                    <th>RRF k</th>
+                    <th>Dense W</th>
+                    <th>Sparse W</th>
+                    <th>Recall@k</th>
+                    <th>MRR@k</th>
+                    <th>Ctx Rec</th>
+                    <th>p95 (ms)</th>
+                    <th>Score</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
           </div>
         </div>
       </section>
@@ -258,8 +289,8 @@
             </div>
             <form id="ingest-file-form" class="stack-form">
               <label>
-                Upload Markdown, Text, PDF, or JSON
-                <input id="file-input" type="file" accept=".md,.markdown,.txt,.pdf,.json" />
+                Upload Markdown, Text, HTML, PDF, or JSON
+                <input id="file-input" type="file" accept=".md,.markdown,.txt,.html,.htm,.pdf,.json" />
               </label>
               <button class="btn btn-primary" type="submit">Upload &amp; Index File</button>
             </form>

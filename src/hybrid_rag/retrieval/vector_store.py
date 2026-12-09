@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import uuid
+import zlib
 from abc import ABC, abstractmethod
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -19,17 +21,40 @@ def _chunk_uuid(chunk_id: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_DNS, chunk_id))
 
 
-def chunk_matches_filters(chunk: Chunk, filters: dict[str, str] | None) -> bool:
-    """Return True if chunk satisfies all exact-match metadata/field filters."""
+def chunk_matches_filters(chunk: Chunk, filters: dict[str, str | list[str]] | None) -> bool:
+    """Return True if chunk satisfies all metadata/field filters (exact, list-IN, or __contains)."""
     if not filters:
         return True
-    for key, expected in filters.items():
-        if key in _TOP_LEVEL_CHUNK_FIELDS:
-            if str(getattr(chunk, key, "")) != str(expected):
+    for raw_key, expected in filters.items():
+        contains = raw_key.endswith("__contains")
+        key = raw_key[: -len("__contains")] if contains else raw_key
+        actual = str(getattr(chunk, key, "")) if key in _TOP_LEVEL_CHUNK_FIELDS else str(chunk.metadata.get(key, ""))
+
+        if contains:
+            needles = expected if isinstance(expected, list) else [expected]
+            if not any(str(n).lower() in actual.lower() for n in needles):
                 return False
-        elif chunk.metadata.get(key) != str(expected):
+        elif isinstance(expected, list):
+            if actual not in {str(x) for x in expected}:
+                return False
+        elif actual != str(expected):
             return False
     return True
+
+
+def _text_to_sparse_vector(text: str) -> qm.SparseVector:
+    from hybrid_rag.retrieval.sparse import tokenize_technical
+
+    tokens = tokenize_technical(text)
+    if not tokens:
+        return qm.SparseVector(indices=[], values=[])
+    counts: Counter[int] = Counter()
+    for tok in tokens:
+        idx = zlib.crc32(tok.encode("utf-8")) % 65536
+        counts[idx] += 1
+    indices = sorted(counts.keys())
+    values = [float(counts[i]) for i in indices]
+    return qm.SparseVector(indices=indices, values=values)
 
 
 class VectorStore(ABC):
@@ -44,7 +69,7 @@ class VectorStore(ABC):
         self,
         query_vector: list[float],
         top_k: int = 20,
-        filters: dict[str, str] | None = None,
+        filters: dict[str, str | list[str]] | None = None,
     ) -> list[tuple[Chunk, float]]:
         """Return top_k (Chunk, cosine_similarity) pairs."""
 
@@ -83,7 +108,7 @@ class InMemoryVectorStore(VectorStore):
         self,
         query_vector: list[float],
         top_k: int = 20,
-        filters: dict[str, str] | None = None,
+        filters: dict[str, str | list[str]] | None = None,
     ) -> list[tuple[Chunk, float]]:
         if not self._chunks:
             return []
@@ -129,9 +154,11 @@ class QdrantVectorStore(VectorStore):
         path: str | None = None,
         url: str | None = None,
         api_key: str | None = None,
+        enable_sparse: bool = False,
     ) -> None:
         self.collection_name = collection_name
         self.vector_size = vector_size
+        self.enable_sparse = enable_sparse
 
         if url:
             self.client = QdrantClient(url=url, api_key=api_key)
@@ -146,49 +173,99 @@ class QdrantVectorStore(VectorStore):
     def _ensure_collection(self) -> None:
         existing = {c.name for c in self.client.get_collections().collections}
         if self.collection_name not in existing:
-            self.client.create_collection(
-                collection_name=self.collection_name,
-                vectors_config=qm.VectorParams(
-                    size=self.vector_size,
-                    distance=qm.Distance.COSINE,
-                ),
-            )
+            if self.enable_sparse:
+                self.client.create_collection(
+                    collection_name=self.collection_name,
+                    vectors_config={
+                        "dense": qm.VectorParams(size=self.vector_size, distance=qm.Distance.COSINE)
+                    },
+                    sparse_vectors_config={"sparse": qm.SparseVectorParams()},
+                )
+            else:
+                self.client.create_collection(
+                    collection_name=self.collection_name,
+                    vectors_config=qm.VectorParams(
+                        size=self.vector_size,
+                        distance=qm.Distance.COSINE,
+                    ),
+                )
 
     def upsert(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
         if not chunks:
             return
-        points = [
-            qm.PointStruct(
-                id=_chunk_uuid(chunk.chunk_id),
-                vector=vec,
-                payload=chunk.model_dump(),
+        points: list[qm.PointStruct] = []
+        for chunk, vec in zip(chunks, embeddings, strict=True):
+            vector_data: qm.VectorStruct
+            if self.enable_sparse:
+                sparse_vec = _text_to_sparse_vector(f"{chunk.title} {chunk.section} {chunk.text}")
+                vector_data = {"dense": vec, "sparse": sparse_vec}
+            else:
+                vector_data = vec
+            points.append(
+                qm.PointStruct(
+                    id=_chunk_uuid(chunk.chunk_id),
+                    vector=vector_data,
+                    payload=chunk.model_dump(),
+                )
             )
-            for chunk, vec in zip(chunks, embeddings, strict=True)
-        ]
         self.client.upsert(collection_name=self.collection_name, points=points)
 
-    def _build_qdrant_filter(self, filters: dict[str, str] | None) -> qm.Filter | None:
+    def _build_qdrant_filter(self, filters: dict[str, str | list[str]] | None) -> qm.Filter | None:
         if not filters:
             return None
-        conditions = [
-            qm.FieldCondition(
-                key=k if k in _TOP_LEVEL_CHUNK_FIELDS else f"metadata.{k}",
-                match=qm.MatchValue(value=str(v)),
-            )
-            for k, v in filters.items()
-        ]
+        conditions: list[qm.Condition] = []
+        for raw_key, expected in filters.items():
+            contains = raw_key.endswith("__contains")
+            key = raw_key[: -len("__contains")] if contains else raw_key
+            field = key if key in _TOP_LEVEL_CHUNK_FIELDS else f"metadata.{key}"
+            if contains:
+                val = expected[0] if isinstance(expected, list) else expected
+                conditions.append(qm.FieldCondition(key=field, match=qm.MatchText(text=str(val))))
+            elif isinstance(expected, list):
+                conditions.append(qm.FieldCondition(key=field, match=qm.MatchAny(any=[str(x) for x in expected])))
+            else:
+                conditions.append(qm.FieldCondition(key=field, match=qm.MatchValue(value=str(expected))))
         return qm.Filter(must=conditions)
 
     def search(
         self,
         query_vector: list[float],
         top_k: int = 20,
-        filters: dict[str, str] | None = None,
+        filters: dict[str, str | list[str]] | None = None,
     ) -> list[tuple[Chunk, float]]:
         response = self.client.query_points(
             collection_name=self.collection_name,
             query=query_vector,
+            using="dense" if self.enable_sparse else None,
             query_filter=self._build_qdrant_filter(filters),
+            limit=top_k,
+            with_payload=True,
+        )
+        results: list[tuple[Chunk, float]] = []
+        for point in response.points:
+            if point.payload:
+                results.append((Chunk.model_validate(point.payload), float(point.score)))
+        return results
+
+    def hybrid_search(
+        self,
+        query_vector: list[float],
+        query_text: str,
+        top_k: int = 20,
+        filters: dict[str, str | list[str]] | None = None,
+    ) -> list[tuple[Chunk, float]]:
+        """Run native Qdrant dense + sparse RRF fusion when enable_sparse=True."""
+        if not self.enable_sparse:
+            return self.search(query_vector, top_k=top_k, filters=filters)
+        q_filter = self._build_qdrant_filter(filters)
+        sparse_q = _text_to_sparse_vector(query_text)
+        response = self.client.query_points(
+            collection_name=self.collection_name,
+            prefetch=[
+                qm.Prefetch(query=query_vector, using="dense", filter=q_filter, limit=top_k * 2),
+                qm.Prefetch(query=sparse_q, using="sparse", filter=q_filter, limit=top_k * 2),
+            ],
+            query=qm.FusionQuery(fusion=qm.Fusion.RRF),
             limit=top_k,
             with_payload=True,
         )

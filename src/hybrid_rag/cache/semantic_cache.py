@@ -93,10 +93,14 @@ class SemanticCache:
         self._conn.commit()
         return int(cur.rowcount or 0)
 
-    def _filters_key(self, filters: dict[str, str] | None) -> str:
+    def _filters_key(self, filters: dict[str, str | list[str]] | None) -> str:
         if not filters:
             return ""
-        return json.dumps({str(k): str(v) for k, v in sorted(filters.items())}, separators=(",", ":"))
+        normalized = {
+            str(k): [str(x) for x in v] if isinstance(v, list) else str(v)
+            for k, v in sorted(filters.items())
+        }
+        return json.dumps(normalized, separators=(",", ":"))
 
     def lookup(
         self,
@@ -104,7 +108,7 @@ class SemanticCache:
         strategy: RetrievalStrategy,
         top_k: int,
         namespace: str | None = None,
-        filters: dict[str, str] | None = None,
+        filters: dict[str, str | list[str]] | None = None,
     ) -> tuple[QueryResponse, float] | None:
         """Return cached QueryResponse and similarity score if >= threshold."""
         self._prune_expired()
@@ -155,7 +159,7 @@ class SemanticCache:
         top_k: int,
         response: QueryResponse,
         namespace: str | None = None,
-        filters: dict[str, str] | None = None,
+        filters: dict[str, str | list[str]] | None = None,
     ) -> None:
         """Persist a query embedding and its response."""
         self._prune_expired()
@@ -203,3 +207,163 @@ class SemanticCache:
 
     def close(self) -> None:
         self._conn.close()
+
+
+class QdrantSemanticCache:
+    """Qdrant-backed HNSW semantic query cache for O(log N) lookups at scale."""
+
+    def __init__(
+        self,
+        vector_size: int,
+        collection_name: str = "hybrid_rag_cache",
+        similarity_threshold: float = 0.92,
+        namespace: str = "default",
+        ttl_seconds: int = 86400,
+        path: str | None = ":memory:",
+        url: str | None = None,
+        api_key: str | None = None,
+    ) -> None:
+        import uuid
+
+        from qdrant_client import QdrantClient
+        from qdrant_client.http import models as qm
+
+        self._uuid = uuid
+        self._qm = qm
+        self.vector_size = vector_size
+        self.collection_name = collection_name
+        self.similarity_threshold = similarity_threshold
+        self.namespace = namespace
+        self.ttl_seconds = ttl_seconds
+        self._hits = 0
+        self._misses = 0
+
+        if url:
+            self.client = QdrantClient(url=url, api_key=api_key)
+        elif path == ":memory:" or path is None:
+            self.client = QdrantClient(":memory:")
+        else:
+            Path(path).mkdir(parents=True, exist_ok=True)
+            self.client = QdrantClient(path=path)
+
+        self._ensure_collection()
+
+    def _ensure_collection(self) -> None:
+        existing = {c.name for c in self.client.get_collections().collections}
+        if self.collection_name not in existing:
+            self.client.create_collection(
+                collection_name=self.collection_name,
+                vectors_config=self._qm.VectorParams(
+                    size=self.vector_size,
+                    distance=self._qm.Distance.COSINE,
+                ),
+            )
+
+    def _filters_key(self, filters: dict[str, str | list[str]] | None) -> str:
+        if not filters:
+            return ""
+        normalized = {
+            str(k): [str(x) for x in v] if isinstance(v, list) else str(v)
+            for k, v in sorted(filters.items())
+        }
+        return json.dumps(normalized, separators=(",", ":"))
+
+    def lookup(
+        self,
+        query_vector: list[float],
+        strategy: RetrievalStrategy,
+        top_k: int,
+        namespace: str | None = None,
+        filters: dict[str, str | list[str]] | None = None,
+    ) -> tuple[QueryResponse, float] | None:
+        ns = namespace or self.namespace
+        f_key = self._filters_key(filters)
+        flt = self._qm.Filter(
+            must=[
+                self._qm.FieldCondition(key="namespace", match=self._qm.MatchValue(value=ns)),
+                self._qm.FieldCondition(key="strategy", match=self._qm.MatchValue(value=strategy)),
+                self._qm.FieldCondition(key="top_k", match=self._qm.MatchValue(value=top_k)),
+                self._qm.FieldCondition(key="filters_key", match=self._qm.MatchValue(value=f_key)),
+            ]
+        )
+        res = self.client.query_points(
+            collection_name=self.collection_name,
+            query=query_vector,
+            query_filter=flt,
+            limit=1,
+            with_payload=True,
+        )
+        if not res.points:
+            self._misses += 1
+            return None
+        pt = res.points[0]
+        payload = pt.payload or {}
+        if self.ttl_seconds > 0 and float(payload.get("created_at", 0.0)) < (time.time() - self.ttl_seconds):
+            self.client.delete(
+                collection_name=self.collection_name,
+                points_selector=self._qm.PointIdsList(points=[pt.id]),
+            )
+            self._misses += 1
+            return None
+
+        sim = float(pt.score)
+        if sim >= self.similarity_threshold and "response_json" in payload:
+            self._hits += 1
+            return QueryResponse.model_validate_json(str(payload["response_json"])), round(sim, 4)
+
+        self._misses += 1
+        return None
+
+    def store(
+        self,
+        query: str,
+        query_vector: list[float],
+        strategy: RetrievalStrategy,
+        top_k: int,
+        response: QueryResponse,
+        namespace: str | None = None,
+        filters: dict[str, str | list[str]] | None = None,
+    ) -> None:
+        ns = namespace or self.namespace
+        f_key = self._filters_key(filters)
+        self.client.upsert(
+            collection_name=self.collection_name,
+            points=[
+                self._qm.PointStruct(
+                    id=str(self._uuid.uuid4()),
+                    vector=query_vector,
+                    payload={
+                        "namespace": ns,
+                        "filters_key": f_key,
+                        "query": query,
+                        "strategy": strategy,
+                        "top_k": top_k,
+                        "response_json": response.model_dump_json(),
+                        "created_at": time.time(),
+                    },
+                )
+            ],
+        )
+
+    def clear(self) -> int:
+        entries = int(self.client.get_collection(self.collection_name).points_count or 0)
+        self.client.delete_collection(collection_name=self.collection_name)
+        self._ensure_collection()
+        self._hits = 0
+        self._misses = 0
+        return entries
+
+    def stats(self) -> dict[str, int | float | str]:
+        entries = int(self.client.get_collection(self.collection_name).points_count or 0)
+        total = self._hits + self._misses
+        return {
+            "entries": entries,
+            "hits": self._hits,
+            "misses": self._misses,
+            "hit_rate": round(self._hits / total, 4) if total > 0 else 0.0,
+            "namespace": self.namespace,
+            "backend": "qdrant",
+        }
+
+    def close(self) -> None:
+        self.client.close()

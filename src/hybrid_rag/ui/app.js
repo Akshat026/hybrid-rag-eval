@@ -205,9 +205,45 @@ async function resetChat() {
   await apiFetch(`/api/sessions/${encodeURIComponent(oldSession)}`, { method: "DELETE" }).catch(() => {});
 }
 
+function renderSafeMarkdown(text) {
+  const raw = String(text ?? "");
+  const codeBlocks = [];
+  const placeholderText = raw.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    const idx = codeBlocks.length;
+    codeBlocks.push(`<pre><code class="lang-${esc(lang)}">${esc(code.trimEnd())}</code></pre>`);
+    return `@@CODEBLOCK_${idx}@@`;
+  });
+
+  let html = esc(placeholderText)
+    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(
+      /\[([a-zA-Z0-9_-]+#c\d+)\]/g,
+      '<button type="button" class="inline-cite-btn" data-cid="$1">[$1]</button>'
+    )
+    .replace(/\n/g, "<br />");
+
+  codeBlocks.forEach((blockHtml, idx) => {
+    html = html.replace(`@@CODEBLOCK_${idx}@@`, blockHtml);
+  });
+  return html;
+}
+
+function focusChunk(chunkId) {
+  const el = document.getElementById(`chunk-${chunkId}`);
+  if (!el) return;
+  document.querySelectorAll(".chunk-card.highlight-chunk").forEach((c) => c.classList.remove("highlight-chunk"));
+  el.classList.add("highlight-chunk");
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
 function renderQueryResult(data) {
   document.getElementById("query-results").classList.remove("hidden");
-  document.getElementById("answer-text").textContent = data.answer;
+  const ansEl = document.getElementById("answer-text");
+  ansEl.innerHTML = renderSafeMarkdown(data.answer);
+  ansEl.querySelectorAll(".inline-cite-btn").forEach((b) => {
+    b.addEventListener("click", () => focusChunk(b.dataset.cid));
+  });
 
   const cacheBadge = data.cache_hit
     ? `<span class="pill ok">CACHE HIT (sim ${data.cache_similarity})</span>`
@@ -232,12 +268,16 @@ function renderQueryResult(data) {
   `;
 
   const validCitations = (data.citations || [])
-    .map((c) => `<span class="citation-tag">[${esc(c)}]</span>`)
+    .map((c) => `<button type="button" class="citation-tag" data-cid="${esc(c)}">[${esc(c)}]</button>`)
     .join("");
   const invalidCitations = (data.invalid_citations || []).length
     ? `<span class="pill fail" title="Citations not present in retrieved chunks">Ungrounded citations: ${esc(data.invalid_citations.join(", "))}</span>`
     : "";
-  document.getElementById("citations-row").innerHTML = `${validCitations}${invalidCitations}`;
+  const citationsEl = document.getElementById("citations-row");
+  citationsEl.innerHTML = `${validCitations}${invalidCitations}`;
+  citationsEl.querySelectorAll(".citation-tag").forEach((b) => {
+    b.addEventListener("click", () => focusChunk(b.dataset.cid));
+  });
 
   const lat = data.latency || {};
   document.getElementById("total-latency-badge").textContent = `Total: ${lat.total_ms?.toFixed(1) ?? 0} ms`;
@@ -282,7 +322,7 @@ function renderQueryResult(data) {
       ].join("");
 
       return `
-        <div class="chunk-card">
+        <div id="chunk-${esc(c.chunk_id)}" class="chunk-card">
           <div class="chunk-head">
             <span class="chunk-id">#${idx + 1} [${esc(c.chunk_id)}] &bull; ${esc(c.title)} &rsaquo; ${esc(c.section)}</span>
             <div class="score-pills">${pills}</div>
@@ -318,16 +358,64 @@ async function loadLatestEval() {
 
 async function runEvaluation() {
   const btn = document.getElementById("run-eval-btn");
+  const useJudge = document.getElementById("use-judge-checkbox")?.checked ?? false;
   btn.disabled = true;
   btn.textContent = "Running 4-Way Benchmark...";
   try {
-    const res = await apiFetch("/api/eval/run", { method: "POST" });
+    const res = await apiFetch(`/api/eval/run?use_llm_judge=${useJudge}`, { method: "POST" });
     const report = await res.json();
     renderAblationReport(report);
   } finally {
     btn.disabled = false;
     btn.textContent = "Run Full Ablation Benchmark";
   }
+}
+
+async function loadTuningResults() {
+  try {
+    const res = await apiFetch("/api/eval/tuning");
+    if (!res.ok) return;
+    const data = await res.json();
+    renderTuningResults(data.trials || []);
+  } catch (_) {}
+}
+
+async function runTuning() {
+  const btn = document.getElementById("run-tune-btn");
+  btn.disabled = true;
+  btn.textContent = "Sweeping...";
+  try {
+    const res = await apiFetch("/api/eval/tune", { method: "POST" });
+    if (res.ok) {
+      const data = await res.json();
+      renderTuningResults(data.trials || []);
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Run Param Sweep";
+  }
+}
+
+function renderTuningResults(trials) {
+  const tbody = document.querySelector("#tuning-table tbody");
+  if (!tbody) return;
+  tbody.innerHTML = trials
+    .map(
+      (t) => `
+      <tr>
+        <td>${t.chunk_size}</td>
+        <td>${t.chunk_overlap}</td>
+        <td>${t.rrf_k}</td>
+        <td>${t.dense_weight.toFixed(1)}</td>
+        <td>${t.sparse_weight.toFixed(1)}</td>
+        <td>${t.recall_at_k.toFixed(3)}</td>
+        <td>${t.mrr_at_k.toFixed(3)}</td>
+        <td>${t.context_recall.toFixed(3)}</td>
+        <td>${t.p95_latency_ms.toFixed(1)}</td>
+        <td><strong>${t.composite_score.toFixed(4)}</strong></td>
+      </tr>`
+    )
+    .join("");
 }
 
 function renderAblationReport(report) {
@@ -499,6 +587,7 @@ document.getElementById("run-query-btn").addEventListener("click", runQuery);
 document.getElementById("new-chat-btn")?.addEventListener("click", resetChat);
 document.getElementById("clear-cache-btn").addEventListener("click", clearCache);
 document.getElementById("run-eval-btn").addEventListener("click", runEvaluation);
+document.getElementById("run-tune-btn")?.addEventListener("click", runTuning);
 document.getElementById("drilldown-strategy-select").addEventListener("change", (e) => renderCaseDrilldown(e.target.value));
 
 document.getElementById("ingest-file-form").addEventListener("submit", async (e) => {
@@ -541,4 +630,5 @@ document.getElementById("ingest-text-form").addEventListener("submit", async (e)
 // Initial bootstrap
 loadHealth();
 loadLatestEval();
+loadTuningResults();
 loadCorpus();

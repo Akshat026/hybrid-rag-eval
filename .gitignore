@@ -8,7 +8,10 @@ dist/
 build/
 .env
 data/qdrant_db/
+data/qdrant_cache_db/
 data/semantic_cache.db*
+data/sessions.db*
+data/rate_limits.db*
 data/bm25_index.pkl
 data/bm25_index.json
 data/sparse_fts5.db*

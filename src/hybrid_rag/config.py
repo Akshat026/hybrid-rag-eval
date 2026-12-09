@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     sparse_backend: Literal["bm25", "fts5"] = "bm25"
     bm25_index_path: str = str(PROJECT_ROOT / "data" / "bm25_index.json")
     fts5_db_path: str = str(PROJECT_ROOT / "data" / "sparse_fts5.db")
+    qdrant_sparse_enabled: bool = False
 
     # LLM Provider
     llm_provider: Literal["mock", "gemini", "openai", "ollama"] = "mock"
@@ -46,6 +47,7 @@ class Settings(BaseSettings):
 
     # Semantic Cache
     cache_enabled: bool = True
+    cache_backend: Literal["sqlite", "qdrant"] = "sqlite"
     cache_similarity_threshold: float = 0.92
     cache_ttl_seconds: int = 86400
     cache_max_entries: int = 1000
@@ -54,6 +56,8 @@ class Settings(BaseSettings):
     # Chunking & Retrieval defaults
     chunk_size: int = 450
     chunk_overlap: int = 80
+    chunk_unit: Literal["chars", "tokens"] = "chars"
+    contextual_embeddings: bool = True
     top_k: int = 5
     candidate_k: int = 20
     rrf_k: int = 60
@@ -73,7 +77,10 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:8000", "http://127.0.0.1:8000"]
     max_upload_bytes: int = 5 * 1024 * 1024
     rate_limit_rpm: int = 0
+    rate_limit_db_path: str = str(PROJECT_ROOT / "data" / "rate_limits.db")
+    sessions_db_path: str = str(PROJECT_ROOT / "data" / "sessions.db")
     max_history_turns: int = 6
+    json_logs: bool = False
 
 
 # Approximate USD per 1M tokens for transparent cost estimation

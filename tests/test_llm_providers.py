@@ -1,5 +1,6 @@
 """Unit tests for Gemini, OpenAI, Ollama, and Mock LLM providers using mocked HTTP transports."""
 
+import asyncio
 import json
 
 import httpx
@@ -137,3 +138,39 @@ def test_mock_stream_and_provider_fallback():
     # Missing API key falls back safely to GroundedMockLLM
     provider = build_llm_provider(Settings(llm_provider="gemini", gemini_api_key=None))
     assert isinstance(provider, GroundedMockLLM)
+
+
+def test_async_llm_providers_and_streaming():
+    async def run() -> None:
+        async def openai_handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            if body.get("stream"):
+                sse = 'data: {"choices":[{"delta":{"content":"Async "}}]}\n\ndata: {"choices":[{"delta":{"content":"OpenAI [k8s#c0]."}}]}\n\ndata: [DONE]\n\n'
+                return httpx.Response(200, content=sse.encode("utf-8"))
+            return httpx.Response(200, json={"choices": [{"message": {"content": "Async OpenAI OK [k8s#c0]."}}]})
+
+        async def gemini_handler(request: httpx.Request) -> httpx.Response:
+            if "streamGenerateContent" in str(request.url):
+                sse = 'data: {"candidates":[{"content":{"parts":[{"text":"Async Gemini [k8s#c0]."}]}}]}\n\n'
+                return httpx.Response(200, content=sse.encode("utf-8"))
+            return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "Async Gemini OK [k8s#c0]."}]}}]})
+
+        async def ollama_handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            if body.get("stream"):
+                return httpx.Response(200, content=b'{"message":{"content":"Async Ollama [k8s#c0]."}}\n')
+            return httpx.Response(200, json={"message": {"content": "Async Ollama OK [k8s#c0]."}})
+
+        oai = OpenAILLM(api_key="k", async_transport=httpx.MockTransport(openai_handler))
+        assert (await oai.agenerate("137?", _sample_chunks())).answer == "Async OpenAI OK [k8s#c0]."
+        assert "".join([d async for d in oai.astream_generate("137?", _sample_chunks())]) == "Async OpenAI [k8s#c0]."
+
+        gem = GeminiLLM(api_key="k", async_transport=httpx.MockTransport(gemini_handler))
+        assert (await gem.agenerate("137?", _sample_chunks())).answer == "Async Gemini OK [k8s#c0]."
+        assert "".join([d async for d in gem.astream_generate("137?", _sample_chunks())]) == "Async Gemini [k8s#c0]."
+
+        oll = OllamaLLM(async_transport=httpx.MockTransport(ollama_handler))
+        assert (await oll.agenerate("137?", _sample_chunks())).answer == "Async Ollama OK [k8s#c0]."
+        assert "".join([d async for d in oll.astream_generate("137?", _sample_chunks())]) == "Async Ollama [k8s#c0]."
+
+    asyncio.run(run())

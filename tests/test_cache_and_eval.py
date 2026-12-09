@@ -4,7 +4,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from hybrid_rag.cache import SemanticCache
+from hybrid_rag.cache import QdrantSemanticCache, RateLimiter, SemanticCache, SessionStore
 from hybrid_rag.config import PROJECT_ROOT, Settings
 from hybrid_rag.evaluation.judge import LLMJudge
 from hybrid_rag.evaluation.metrics import (
@@ -269,3 +269,38 @@ def test_category_breakdown_section_hit_unanswerable_and_baseline_diff(tmp_path:
     )
     assert len(trials) == 2
     assert (tmp_path / "tuning.json").exists()
+
+
+def test_persistent_session_store_rate_limiter_and_qdrant_cache(tmp_path: Path):
+    sess_db = tmp_path / "sessions.db"
+    s1 = SessionStore(db_path=sess_db, max_history_turns=2)
+    s1.append_turn_pair("chat-1", "Why pod 137?", "OOMKilled [k8s#c0].")
+    s1.append_turn_pair("chat-1", "How to fix?", "Raise memory limit.")
+    s1.append_turn_pair("chat-1", "And probes?", "Use startupProbe.")
+    s1.close()
+
+    # Re-open from disk and confirm max_history_turns cap + persistence
+    s2 = SessionStore(db_path=sess_db, max_history_turns=2)
+    turns = s2.get_turns("chat-1")
+    assert len(turns) == 4
+    assert turns[0].content == "How to fix?"
+    assert s2.clear_session("chat-1") is True
+    assert s2.get_turns("chat-1") == []
+    s2.close()
+
+    limiter = RateLimiter(db_path=tmp_path / "rate.db", rpm=2)
+    assert limiter.allow("1.2.3.4") is True
+    assert limiter.allow("1.2.3.4") is True
+    assert limiter.allow("1.2.3.4") is False
+    limiter.close()
+
+    embedder = FastHashEmbedder()
+    q_vec = embedder.embed_query("Exit Code 137 OOMKilled")
+    qcache = QdrantSemanticCache(vector_size=embedder.dimension, similarity_threshold=0.90, path=":memory:")
+    resp = QueryResponse(query="Exit Code 137 OOMKilled", strategy="hybrid_rrf_rerank", answer="Raise limits.memory [k8s#c0].")
+    qcache.store("Exit Code 137 OOMKilled", q_vec, "hybrid_rrf_rerank", 5, resp)
+    hit = qcache.lookup(q_vec, "hybrid_rrf_rerank", 5)
+    assert hit is not None and hit[0].answer == resp.answer
+    assert qcache.stats()["entries"] == 1
+    assert qcache.clear() == 1
+    qcache.close()

@@ -1,6 +1,7 @@
 """FastAPI integration tests using fast deterministic backends."""
 
 import json
+import time
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -16,6 +17,8 @@ def _make_test_client(tmp_path: Path, **overrides) -> TestClient:
         vector_store_backend="memory",
         llm_provider="mock",
         cache_db_path=str(tmp_path / "cache.db"),
+        sessions_db_path=str(tmp_path / "sessions.db"),
+        rate_limit_db_path=str(tmp_path / "rate_limits.db"),
         corpus_dir=str(PROJECT_ROOT / "data" / "corpus"),
         golden_dataset_path=str(PROJECT_ROOT / "data" / "eval" / "golden_dataset.json"),
         thresholds_path=str(PROJECT_ROOT / "config" / "eval_thresholds_fast.yaml"),
@@ -231,3 +234,47 @@ def test_api_security_upload_limits_and_rate_limiting(tmp_path: Path):
         r_429 = client.post("/api/query", headers=headers, json={"query": "Exit Code 137"})
         assert r_429.status_code == 429
         assert r_429.headers.get("Retry-After") == "60"
+
+
+def test_api_metrics_batch_ingest_and_tuning(tmp_path: Path):
+    with _make_test_client(tmp_path, json_logs=True) as client:
+        r_q = client.post("/api/query", json={"query": "Exit Code 137 OOMKilled"})
+        assert r_q.status_code == 200
+        assert "X-Request-ID" in r_q.headers
+
+        r_metrics = client.get("/metrics")
+        assert r_metrics.status_code == 200
+        body = r_metrics.text
+        assert "hybrid_rag_http_requests_total" in body
+        assert "hybrid_rag_stage_latency_ms_sum" in body
+        assert "hybrid_rag_llm_tokens_total" in body
+
+        # Batch ingestion (HTML + Markdown)
+        r_batch = client.post(
+            "/api/ingest/batch",
+            files=[
+                ("files", ("guide.html", b"<html><head><title>HTML SOP</title></head><body><h1>HTML SOP</h1><p>Check canary error rate.</p></body></html>", "text/html")),
+                ("files", ("extra.md", b"# Extra Runbook\nCheck Redis maxmemory.", "text/markdown")),
+            ],
+        )
+        assert r_batch.status_code == 200
+        job_id = r_batch.json()["job_id"]
+
+        for _ in range(20):
+            r_job = client.get(f"/api/ingest/jobs/{job_id}")
+            assert r_job.status_code == 200
+            if r_job.json()["status"] == "completed":
+                break
+            time.sleep(0.05)
+        assert r_job.json()["status"] == "completed"
+        assert r_job.json()["chunks_added"] >= 2
+        assert client.get("/api/ingest/jobs/missing-job").status_code == 404
+
+        # Hyperparameter tuning endpoints
+        r_tune = client.post("/api/eval/tune?max_cases=4")
+        assert r_tune.status_code == 200
+        assert len(r_tune.json()["trials"]) >= 2
+
+        r_get_tune = client.get("/api/eval/tuning")
+        assert r_get_tune.status_code == 200
+        assert len(r_get_tune.json()["trials"]) >= 2

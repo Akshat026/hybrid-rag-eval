@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 
 import httpx
@@ -67,6 +67,75 @@ def _format_gemini_contents(
     return contents, user_prompt
 
 
+def _parse_gemini_json(data: dict, user_prompt: str, model: str) -> LLMGeneration:
+    candidates = data.get("candidates", [])
+    text = ""
+    if candidates:
+        parts = candidates[0].get("content", {}).get("parts", [])
+        text = "".join(p.get("text", "") for p in parts).strip()
+    usage = data.get("usageMetadata", {})
+    return LLMGeneration(
+        answer=text or "No answer generated.",
+        model_used=model,
+        prompt_tokens=int(usage.get("promptTokenCount") or _estimate_tokens(user_prompt)),
+        completion_tokens=int(usage.get("candidatesTokenCount") or _estimate_tokens(text)),
+    )
+
+
+def _extract_gemini_sse_deltas(line: str) -> list[str]:
+    if not line.startswith("data:"):
+        return []
+    raw = line[5:].strip()
+    if not raw or raw == "[DONE]":
+        return []
+    data = json.loads(raw)
+    deltas: list[str] = []
+    for cand in data.get("candidates", []):
+        for part in cand.get("content", {}).get("parts", []):
+            delta = part.get("text", "")
+            if delta:
+                deltas.append(delta)
+    return deltas
+
+
+def _parse_openai_json(data: dict, user_prompt: str, model: str) -> LLMGeneration:
+    text = data["choices"][0]["message"]["content"].strip()
+    usage = data.get("usage", {})
+    return LLMGeneration(
+        answer=text,
+        model_used=model,
+        prompt_tokens=int(usage.get("prompt_tokens") or _estimate_tokens(user_prompt)),
+        completion_tokens=int(usage.get("completion_tokens") or _estimate_tokens(text)),
+    )
+
+
+def _extract_openai_sse_delta(line: str) -> str:
+    if not line.startswith("data:"):
+        return ""
+    raw = line[5:].strip()
+    if not raw or raw == "[DONE]":
+        return ""
+    data = json.loads(raw)
+    return str(data.get("choices", [{}])[0].get("delta", {}).get("content", ""))
+
+
+def _parse_ollama_json(data: dict, user_prompt: str) -> LLMGeneration:
+    text = data.get("message", {}).get("content", "").strip()
+    return LLMGeneration(
+        answer=text or "No answer generated.",
+        model_used="ollama",
+        prompt_tokens=int(data.get("prompt_eval_count") or _estimate_tokens(user_prompt)),
+        completion_tokens=int(data.get("eval_count") or _estimate_tokens(text)),
+    )
+
+
+def _extract_ollama_ndjson_delta(line: str) -> str:
+    if not line.strip():
+        return ""
+    data = json.loads(line)
+    return str(data.get("message", {}).get("content", ""))
+
+
 SYSTEM_PROMPT = (
     "You are an expert Site Reliability & Platform Engineering assistant. "
     "Answer the user's question ONLY using the provided runbook context snippets. "
@@ -98,6 +167,27 @@ class LLMProvider(ABC):
             yield self.generate(query, chunks, history=history).answer
         else:
             yield self.generate(query, chunks).answer
+
+    async def agenerate(
+        self,
+        query: str,
+        chunks: list[RetrievedChunk],
+        history: list[ChatTurn] | None = None,
+    ) -> LLMGeneration:
+        """Async version of generate()."""
+        if history:
+            return self.generate(query, chunks, history=history)
+        return self.generate(query, chunks)
+
+    async def astream_generate(
+        self,
+        query: str,
+        chunks: list[RetrievedChunk],
+        history: list[ChatTurn] | None = None,
+    ) -> AsyncIterator[str]:
+        """Async version of stream_generate()."""
+        for piece in self.stream_generate(query, chunks, history=history):
+            yield piece
 
 
 class GroundedMockLLM(LLMProvider):
@@ -194,10 +284,29 @@ class GeminiLLM(LLMProvider):
         api_key: str,
         model: str = "gemini-2.5-flash",
         transport: httpx.BaseTransport | None = None,
+        async_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.api_key = api_key
         self.model = model
         self.transport = transport
+        self.async_transport = async_transport
+
+    def _build_request(
+        self,
+        query: str,
+        chunks: list[RetrievedChunk],
+        history: list[ChatTurn] | None,
+        stream: bool,
+    ) -> tuple[str, dict[str, object], str]:
+        contents, user_prompt = _format_gemini_contents(query, chunks, history)
+        action = "streamGenerateContent" if stream else "generateContent"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:{action}"
+        payload: dict[str, object] = {
+            "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+            "contents": contents,
+            "generationConfig": {"temperature": 0.1, "maxOutputTokens": 600},
+        }
+        return url, payload, user_prompt
 
     def generate(
         self,
@@ -205,30 +314,23 @@ class GeminiLLM(LLMProvider):
         chunks: list[RetrievedChunk],
         history: list[ChatTurn] | None = None,
     ) -> LLMGeneration:
-        contents, user_prompt = _format_gemini_contents(query, chunks, history)
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
-        payload = {
-            "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-            "contents": contents,
-            "generationConfig": {"temperature": 0.1, "maxOutputTokens": 600},
-        }
+        url, payload, user_prompt = self._build_request(query, chunks, history, stream=False)
         with httpx.Client(timeout=30.0, transport=self.transport) as client:
             resp = client.post(url, params={"key": self.api_key}, json=payload)
             resp.raise_for_status()
-            data = resp.json()
+            return _parse_gemini_json(resp.json(), user_prompt, self.model)
 
-        candidates = data.get("candidates", [])
-        text = ""
-        if candidates:
-            parts = candidates[0].get("content", {}).get("parts", [])
-            text = "".join(p.get("text", "") for p in parts).strip()
-        usage = data.get("usageMetadata", {})
-        return LLMGeneration(
-            answer=text or "No answer generated.",
-            model_used=self.model,
-            prompt_tokens=int(usage.get("promptTokenCount") or _estimate_tokens(user_prompt)),
-            completion_tokens=int(usage.get("candidatesTokenCount") or _estimate_tokens(text)),
-        )
+    async def agenerate(
+        self,
+        query: str,
+        chunks: list[RetrievedChunk],
+        history: list[ChatTurn] | None = None,
+    ) -> LLMGeneration:
+        url, payload, user_prompt = self._build_request(query, chunks, history, stream=False)
+        async with httpx.AsyncClient(timeout=30.0, transport=self.async_transport) as client:
+            resp = await client.post(url, params={"key": self.api_key}, json=payload)
+            resp.raise_for_status()
+            return _parse_gemini_json(resp.json(), user_prompt, self.model)
 
     def stream_generate(
         self,
@@ -236,28 +338,26 @@ class GeminiLLM(LLMProvider):
         chunks: list[RetrievedChunk],
         history: list[ChatTurn] | None = None,
     ) -> Iterator[str]:
-        contents, _ = _format_gemini_contents(query, chunks, history)
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:streamGenerateContent"
-        payload = {
-            "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-            "contents": contents,
-            "generationConfig": {"temperature": 0.1, "maxOutputTokens": 600},
-        }
+        url, payload, _ = self._build_request(query, chunks, history, stream=True)
         with httpx.Client(timeout=60.0, transport=self.transport) as client:
             with client.stream("POST", url, params={"key": self.api_key, "alt": "sse"}, json=payload) as resp:
                 resp.raise_for_status()
                 for line in resp.iter_lines():
-                    if not line.startswith("data:"):
-                        continue
-                    raw = line[5:].strip()
-                    if not raw or raw == "[DONE]":
-                        continue
-                    data = json.loads(raw)
-                    for cand in data.get("candidates", []):
-                        for part in cand.get("content", {}).get("parts", []):
-                            delta = part.get("text", "")
-                            if delta:
-                                yield delta
+                    yield from _extract_gemini_sse_deltas(line)
+
+    async def astream_generate(
+        self,
+        query: str,
+        chunks: list[RetrievedChunk],
+        history: list[ChatTurn] | None = None,
+    ) -> AsyncIterator[str]:
+        url, payload, _ = self._build_request(query, chunks, history, stream=True)
+        async with httpx.AsyncClient(timeout=60.0, transport=self.async_transport) as client:
+            async with client.stream("POST", url, params={"key": self.api_key, "alt": "sse"}, json=payload) as resp:
+                resp.raise_for_status()
+                async for line in resp.aiter_lines():
+                    for delta in _extract_gemini_sse_deltas(line):
+                        yield delta
 
 
 class OpenAILLM(LLMProvider):
@@ -268,10 +368,30 @@ class OpenAILLM(LLMProvider):
         api_key: str,
         model: str = "gpt-4o-mini",
         transport: httpx.BaseTransport | None = None,
+        async_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.api_key = api_key
         self.model = model
         self.transport = transport
+        self.async_transport = async_transport
+
+    def _build_request(
+        self,
+        query: str,
+        chunks: list[RetrievedChunk],
+        history: list[ChatTurn] | None,
+        stream: bool,
+    ) -> tuple[dict[str, str], dict[str, object], str]:
+        messages, user_prompt = _format_openai_messages(query, chunks, history)
+        payload: dict[str, object] = {
+            "model": self.model,
+            "temperature": 0.1,
+            "messages": messages,
+        }
+        if stream:
+            payload["stream"] = True
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        return headers, payload, user_prompt
 
     def generate(
         self,
@@ -279,29 +399,23 @@ class OpenAILLM(LLMProvider):
         chunks: list[RetrievedChunk],
         history: list[ChatTurn] | None = None,
     ) -> LLMGeneration:
-        messages, user_prompt = _format_openai_messages(query, chunks, history)
-        payload = {
-            "model": self.model,
-            "temperature": 0.1,
-            "messages": messages,
-        }
+        headers, payload, user_prompt = self._build_request(query, chunks, history, stream=False)
         with httpx.Client(timeout=30.0, transport=self.transport) as client:
-            resp = client.post(
-                "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {self.api_key}"},
-                json=payload,
-            )
+            resp = client.post("https://api.openai.com/v1/chat/completions", headers=headers, json=payload)
             resp.raise_for_status()
-            data = resp.json()
+            return _parse_openai_json(resp.json(), user_prompt, self.model)
 
-        text = data["choices"][0]["message"]["content"].strip()
-        usage = data.get("usage", {})
-        return LLMGeneration(
-            answer=text,
-            model_used=self.model,
-            prompt_tokens=int(usage.get("prompt_tokens") or _estimate_tokens(user_prompt)),
-            completion_tokens=int(usage.get("completion_tokens") or _estimate_tokens(text)),
-        )
+    async def agenerate(
+        self,
+        query: str,
+        chunks: list[RetrievedChunk],
+        history: list[ChatTurn] | None = None,
+    ) -> LLMGeneration:
+        headers, payload, user_prompt = self._build_request(query, chunks, history, stream=False)
+        async with httpx.AsyncClient(timeout=30.0, transport=self.async_transport) as client:
+            resp = await client.post("https://api.openai.com/v1/chat/completions", headers=headers, json=payload)
+            resp.raise_for_status()
+            return _parse_openai_json(resp.json(), user_prompt, self.model)
 
     def stream_generate(
         self,
@@ -309,29 +423,37 @@ class OpenAILLM(LLMProvider):
         chunks: list[RetrievedChunk],
         history: list[ChatTurn] | None = None,
     ) -> Iterator[str]:
-        messages, _ = _format_openai_messages(query, chunks, history)
-        payload = {
-            "model": self.model,
-            "temperature": 0.1,
-            "stream": True,
-            "messages": messages,
-        }
+        headers, payload, _ = self._build_request(query, chunks, history, stream=True)
         with httpx.Client(timeout=60.0, transport=self.transport) as client:
             with client.stream(
                 "POST",
                 "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {self.api_key}"},
+                headers=headers,
                 json=payload,
             ) as resp:
                 resp.raise_for_status()
                 for line in resp.iter_lines():
-                    if not line.startswith("data:"):
-                        continue
-                    raw = line[5:].strip()
-                    if not raw or raw == "[DONE]":
-                        continue
-                    data = json.loads(raw)
-                    delta = data.get("choices", [{}])[0].get("delta", {}).get("content", "")
+                    delta = _extract_openai_sse_delta(line)
+                    if delta:
+                        yield delta
+
+    async def astream_generate(
+        self,
+        query: str,
+        chunks: list[RetrievedChunk],
+        history: list[ChatTurn] | None = None,
+    ) -> AsyncIterator[str]:
+        headers, payload, _ = self._build_request(query, chunks, history, stream=True)
+        async with httpx.AsyncClient(timeout=60.0, transport=self.async_transport) as client:
+            async with client.stream(
+                "POST",
+                "https://api.openai.com/v1/chat/completions",
+                headers=headers,
+                json=payload,
+            ) as resp:
+                resp.raise_for_status()
+                async for line in resp.aiter_lines():
+                    delta = _extract_openai_sse_delta(line)
                     if delta:
                         yield delta
 
@@ -344,10 +466,27 @@ class OllamaLLM(LLMProvider):
         base_url: str = "http://localhost:11434",
         model: str = "llama3.1:8b",
         transport: httpx.BaseTransport | None = None,
+        async_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.transport = transport
+        self.async_transport = async_transport
+
+    def _build_request(
+        self,
+        query: str,
+        chunks: list[RetrievedChunk],
+        history: list[ChatTurn] | None,
+        stream: bool,
+    ) -> tuple[str, dict[str, object], str]:
+        messages, user_prompt = _format_openai_messages(query, chunks, history)
+        payload: dict[str, object] = {
+            "model": self.model,
+            "stream": stream,
+            "messages": messages,
+        }
+        return f"{self.base_url}/api/chat", payload, user_prompt
 
     def generate(
         self,
@@ -355,24 +494,23 @@ class OllamaLLM(LLMProvider):
         chunks: list[RetrievedChunk],
         history: list[ChatTurn] | None = None,
     ) -> LLMGeneration:
-        messages, user_prompt = _format_openai_messages(query, chunks, history)
-        payload = {
-            "model": self.model,
-            "stream": False,
-            "messages": messages,
-        }
+        url, payload, user_prompt = self._build_request(query, chunks, history, stream=False)
         with httpx.Client(timeout=60.0, transport=self.transport) as client:
-            resp = client.post(f"{self.base_url}/api/chat", json=payload)
+            resp = client.post(url, json=payload)
             resp.raise_for_status()
-            data = resp.json()
+            return _parse_ollama_json(resp.json(), user_prompt)
 
-        text = data.get("message", {}).get("content", "").strip()
-        return LLMGeneration(
-            answer=text or "No answer generated.",
-            model_used="ollama",
-            prompt_tokens=int(data.get("prompt_eval_count") or _estimate_tokens(user_prompt)),
-            completion_tokens=int(data.get("eval_count") or _estimate_tokens(text)),
-        )
+    async def agenerate(
+        self,
+        query: str,
+        chunks: list[RetrievedChunk],
+        history: list[ChatTurn] | None = None,
+    ) -> LLMGeneration:
+        url, payload, user_prompt = self._build_request(query, chunks, history, stream=False)
+        async with httpx.AsyncClient(timeout=60.0, transport=self.async_transport) as client:
+            resp = await client.post(url, json=payload)
+            resp.raise_for_status()
+            return _parse_ollama_json(resp.json(), user_prompt)
 
     def stream_generate(
         self,
@@ -380,20 +518,27 @@ class OllamaLLM(LLMProvider):
         chunks: list[RetrievedChunk],
         history: list[ChatTurn] | None = None,
     ) -> Iterator[str]:
-        messages, _ = _format_openai_messages(query, chunks, history)
-        payload = {
-            "model": self.model,
-            "stream": True,
-            "messages": messages,
-        }
+        url, payload, _ = self._build_request(query, chunks, history, stream=True)
         with httpx.Client(timeout=60.0, transport=self.transport) as client:
-            with client.stream("POST", f"{self.base_url}/api/chat", json=payload) as resp:
+            with client.stream("POST", url, json=payload) as resp:
                 resp.raise_for_status()
                 for line in resp.iter_lines():
-                    if not line.strip():
-                        continue
-                    data = json.loads(line)
-                    delta = data.get("message", {}).get("content", "")
+                    delta = _extract_ollama_ndjson_delta(line)
+                    if delta:
+                        yield delta
+
+    async def astream_generate(
+        self,
+        query: str,
+        chunks: list[RetrievedChunk],
+        history: list[ChatTurn] | None = None,
+    ) -> AsyncIterator[str]:
+        url, payload, _ = self._build_request(query, chunks, history, stream=True)
+        async with httpx.AsyncClient(timeout=60.0, transport=self.async_transport) as client:
+            async with client.stream("POST", url, json=payload) as resp:
+                resp.raise_for_status()
+                async for line in resp.aiter_lines():
+                    delta = _extract_ollama_ndjson_delta(line)
                     if delta:
                         yield delta
 

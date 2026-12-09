@@ -80,10 +80,10 @@ cp .env.example .env
 python -m hybrid_rag.cli serve --port 8000
 ```
 Open `http://127.0.0.1:8000` in your browser to:
-- Query the runbooks across `hybrid_rrf_rerank`, `hybrid_rrf`, `dense_only`, and `sparse_only` with **live SSE streaming** (`POST /api/query/stream`), **multi-turn conversation sessions**, **metadata filtering** (`doc_id`, `owner`, `service_scope`), and **low-confidence refusal thresholds**
-- Inspect per-stage latency waterfalls, namespaced/TTL semantic cache hits, citation validation, and per-chunk **Dense / BM25 / RRF / Rerank** scores
-- Run the 4-way ablation benchmark and view **Category Breakdowns**, **Baseline Diffs**, and CI regression gate status
-- Upload or delete custom `.md`, `.txt`, `.pdf`, or `.json` documents live (`DELETE /api/corpus/{doc_id}`)
+- Query the runbooks across `hybrid_rrf_rerank`, `hybrid_rrf`, `dense_only`, and `sparse_only` with **native async SSE streaming** (`POST /api/query/stream`), **persistent multi-turn sessions**, **rich metadata filtering** (`doc_id` lists, `__contains`), and **low-confidence refusal thresholds**
+- Inspect per-stage latency waterfalls, SQLite/Qdrant semantic cache hits, clickable citations with Markdown/code rendering, and per-chunk **Dense / BM25 / RRF / Rerank** scores
+- Run the 4-way ablation benchmark (with optional `--llm-judge` and **Hyperparameter Sweep**), and view **Category Breakdowns**, **Baseline Diffs**, and CI regression gate status
+- Upload (single or async `/api/ingest/batch`) or delete custom `.md`, `.txt`, `.html`, `.pdf`, or `.json` documents live (`DELETE /api/corpus/{doc_id}`), and scrape Prometheus telemetry at `/metrics`
 
 ### 4. CLI Commands
 ```bash
@@ -107,14 +107,14 @@ python -m hybrid_rag.cli tune --fast
 ```bash
 docker compose up --build
 ```
-This starts a standalone `qdrant/qdrant` container (`:6333`) alongside the FastAPI app (`:8000`) configured with SQLite FTS5 (`SPARSE_BACKEND=fts5`) and persistent Docker volumes. Set `API_KEY`, `RATE_LIMIT_RPM`, and `MAX_UPLOAD_BYTES` in `.env` for production hardening.
+This starts a standalone `qdrant/qdrant` container (`:6333`) alongside the FastAPI app (`:8000`) configured with SQLite FTS5 (`SPARSE_BACKEND=fts5`) and persistent Docker volumes. Set `API_KEY`, `RATE_LIMIT_RPM`, `MAX_UPLOAD_BYTES`, `CACHE_BACKEND=qdrant`, `QDRANT_SPARSE_ENABLED=true`, and `JSON_LOGS=true` in `.env` as needed.
 
 ---
 
 ## Automated Regression CI
 
-`.github/workflows/rag-eval-ci.yml` runs on every push and pull request:
-1. Runs `ruff check src tests` for linting and import formatting.
-2. Executes `pytest -v` covering code/table-aware chunking, technical BM25/FTS5 retrieval, metadata filtering, RRF fusion, namespaced semantic cache TTL/eviction, SSE streaming, multi-turn sessions, API auth/rate-limiting, mocked LLM providers, and IR/faithfulness/judge metrics.
+`.github/workflows/rag-eval-ci.yml` runs on every push and pull request (and `.github/workflows/rag-eval-neural.yml` runs the full HuggingFace + CrossEncoder suite on a weekly schedule or manual dispatch):
+1. Runs `ruff check src tests` and `mypy src` for linting and static type checking.
+2. Executes `pytest -v --cov=hybrid_rag --cov-fail-under=80` covering async/sync LLM providers, token/code/table-aware chunking, BM25/FTS5/Qdrant-sparse retrieval, metadata filtering, SQLite/Qdrant semantic caching, persistent sessions/rate-limiting, SSE streaming, `/metrics`, and evaluation/tuning.
 3. Runs `python -m hybrid_rag.cli eval --ci --ci-fast` against `config/eval_thresholds_fast.yaml` (or `config/eval_thresholds.yaml` for full neural runs), failing the build if retrieval or faithfulness metrics regress.
 4. Publishes the Markdown ablation table (including category breakdowns and baseline diffs) to `$GITHUB_STEP_SUMMARY` and uploads `reports/` as a build artifact.
