@@ -98,6 +98,15 @@ def compute_context_recall(chunks: list[RetrievedChunk], expected_keywords: list
     return round(hits / len(expected_keywords), 4)
 
 
+def section_hit_at_k(chunks: list[RetrievedChunk], expected_sections: list[str], k: int) -> float | None:
+    """Fraction of expected section titles matched (case-insensitive substring) in top-k chunks."""
+    if not expected_sections:
+        return None
+    sections = [rc.chunk.section.lower() for rc in chunks[:k]]
+    hits = sum(1 for exp in expected_sections if any(exp.lower() in sec for sec in sections))
+    return round(hits / len(expected_sections), 4)
+
+
 def _cosine(a: list[float], b: list[float]) -> float:
     va = np.asarray(a, dtype=np.float32)
     vb = np.asarray(b, dtype=np.float32)

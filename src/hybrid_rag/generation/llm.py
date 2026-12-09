@@ -12,7 +12,6 @@ import httpx
 
 from hybrid_rag.config import Settings
 from hybrid_rag.models import ChatTurn, RetrievedChunk
-from hybrid_rag.retrieval.sparse import tokenize_technical
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 
@@ -117,6 +116,8 @@ class GroundedMockLLM(LLMProvider):
                 prompt_tokens=_estimate_tokens(query),
                 completion_tokens=12,
             )
+
+        from hybrid_rag.retrieval.sparse import tokenize_technical
 
         history_text = " ".join(t.content for t in (history or [])[-2:] if t.role == "user")
         q_tokens = set(tokenize_technical(f"{history_text} {query}".strip()))

@@ -112,10 +112,12 @@ class GoldenCase(BaseModel):
 
     case_id: str
     query: str
-    category: str  # e.g., exact_error_code, conceptual, procedural
+    category: str  # e.g., exact_error_code, conceptual, procedural, out_of_scope
     expected_doc_ids: list[str]
     expected_keywords: list[str]
     reference_answer: str
+    expected_sections: list[str] = Field(default_factory=list)
+    unanswerable: bool = False
 
 
 class CaseEvalResult(BaseModel):
@@ -136,6 +138,25 @@ class CaseEvalResult(BaseModel):
     cost_usd: float
     retrieved_doc_ids: list[str]
     answer_preview: str
+    section_hit_at_k: float | None = None
+    unanswerable: bool = False
+    refused_correctly: bool | None = None
+
+
+class CategorySummary(BaseModel):
+    """Aggregated benchmark metrics for a single golden query category."""
+
+    category: str
+    num_cases: int
+    recall_at_k: float
+    mrr_at_k: float
+    ndcg_at_k: float
+    context_precision: float
+    context_recall: float
+    faithfulness: float
+    answer_relevance: float
+    p50_latency_ms: float
+    p95_latency_ms: float
 
 
 class StrategySummary(BaseModel):
@@ -154,7 +175,24 @@ class StrategySummary(BaseModel):
     p50_latency_ms: float
     p95_latency_ms: float
     avg_cost_usd: float
+    section_hit_rate: float | None = None
+    refusal_accuracy: float | None = None
+    by_category: dict[str, CategorySummary] = Field(default_factory=dict)
     cases: list[CaseEvalResult] = Field(default_factory=list)
+
+
+class BaselineDiff(BaseModel):
+    """Metric deltas comparing current evaluation against saved baseline_ablation.json."""
+
+    strategy: RetrievalStrategy
+    recall_delta: float
+    mrr_delta: float
+    ndcg_delta: float
+    context_precision_delta: float
+    context_recall_delta: float
+    faithfulness_delta: float
+    answer_relevance_delta: float
+    p95_latency_delta_ms: float
 
 
 class GateCheckResult(BaseModel):
@@ -176,3 +214,4 @@ class AblationReport(BaseModel):
     top_k: int
     summaries: list[StrategySummary]
     gate_check: GateCheckResult | None = None
+    baseline_diffs: list[BaselineDiff] = Field(default_factory=list)

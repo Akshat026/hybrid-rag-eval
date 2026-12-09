@@ -5,22 +5,30 @@ import time
 from pathlib import Path
 
 from hybrid_rag.cache import SemanticCache
+from hybrid_rag.config import PROJECT_ROOT, Settings
+from hybrid_rag.evaluation.judge import LLMJudge
 from hybrid_rag.evaluation.metrics import (
     compute_context_recall,
     compute_faithfulness,
     mrr_at_k,
     ndcg_at_k,
     recall_at_k,
+    section_hit_at_k,
 )
-from hybrid_rag.evaluation.runner import check_regression_gate
+from hybrid_rag.evaluation.runner import check_regression_gate, compute_baseline_diffs, evaluate_strategy
+from hybrid_rag.evaluation.tuner import sweep_hyperparameters
+from hybrid_rag.generation.llm import LLMGeneration, LLMProvider
 from hybrid_rag.models import (
     AblationReport,
     Chunk,
+    Document,
+    GoldenCase,
     QueryResponse,
     RetrievedChunk,
     StrategySummary,
 )
 from hybrid_rag.retrieval.embeddings import FastHashEmbedder
+from hybrid_rag.retrieval.pipeline import HybridRAGPipeline
 
 
 def _make_rc(chunk_id: str, doc_id: str, text: str) -> RetrievedChunk:
@@ -163,3 +171,101 @@ require_hybrid_beats_dense_mrr: true
     res_fail = check_regression_gate(failing_report, thresholds)
     assert res_fail.passed is False
     assert len(res_fail.failures) >= 2
+
+
+class _MockJudgeLLM(LLMProvider):
+    def generate(self, query: str, chunks: list[RetrievedChunk]) -> LLMGeneration:
+        return LLMGeneration(
+            answer='```json\n{"faithfulness": 0.94, "answer_relevance": 0.87, "reason": "Supported"}\n```',
+            model_used="mock-judge",
+            prompt_tokens=10,
+            completion_tokens=10,
+        )
+
+
+def test_category_breakdown_section_hit_unanswerable_and_baseline_diff(tmp_path: Path):
+    settings = Settings(
+        embedding_backend="tfidf",
+        reranker_backend="lexical",
+        vector_store_backend="memory",
+        llm_provider="mock",
+        cache_enabled=False,
+        min_relevance_score=0.35,
+    )
+    pipeline = HybridRAGPipeline(settings=settings)
+    docs = [
+        Document(
+            doc_id="k8s-pod-crashloop",
+            title="Kubernetes Pod CrashLoopBackOff",
+            source="k8s.md",
+            content="# Kubernetes Pod CrashLoopBackOff\n\n## Exit Code Reference Table\nExit Code 137 means kernel OOMKilled sent SIGKILL when limits.memory is exceeded.",
+        )
+    ]
+    pipeline.ingest_documents(docs, rebuild=True)
+
+    cases = [
+        GoldenCase(
+            case_id="c1",
+            query="What causes Exit Code 137 OOMKilled?",
+            category="exact_error_code",
+            expected_doc_ids=["k8s-pod-crashloop"],
+            expected_keywords=["137", "oomkilled", "sigkill"],
+            expected_sections=["Exit Code Reference Table"],
+            reference_answer="Exit Code 137 indicates SIGKILL from OOMKilled.",
+        ),
+        GoldenCase(
+            case_id="c2",
+            query="How do I bake sourdough bread at 450 degrees?",
+            category="out_of_scope",
+            expected_doc_ids=[],
+            expected_keywords=[],
+            unanswerable=True,
+            reference_answer="Insufficient context.",
+        ),
+    ]
+
+    summary = evaluate_strategy(pipeline, cases, strategy="hybrid_rrf_rerank", top_k=3, judge=LLMJudge(_MockJudgeLLM()))
+    assert summary.num_cases == 1  # answerable count
+    assert "exact_error_code" in summary.by_category
+    assert summary.section_hit_rate == 1.0
+    assert summary.faithfulness == 0.94
+    assert summary.answer_relevance == 0.87
+    assert summary.refusal_accuracy == 1.0
+
+    # Direct section_hit_at_k check
+    chunks = [_make_rc("k8s#c0", "k8s-pod-crashloop", "text")]
+    chunks[0].chunk.section = "Exit Code Reference Table"
+    assert section_hit_at_k(chunks, ["Exit Code Reference Table"], k=1) == 1.0
+
+    # Baseline diff against reports/baseline_ablation.json
+    report = AblationReport(
+        timestamp_utc="2026-12-09T00:00:00Z",
+        embedding_backend="tfidf",
+        reranker_backend="lexical",
+        llm_provider="mock",
+        top_k=5,
+        summaries=[summary],
+    )
+    diffs = compute_baseline_diffs(report, PROJECT_ROOT / "reports" / "baseline_ablation.json")
+    assert len(diffs) == 1
+    assert diffs[0].strategy == "hybrid_rrf_rerank"
+
+    # Hyperparameter sweep
+    trials = sweep_hyperparameters(
+        base_settings=Settings(
+            embedding_backend="tfidf",
+            reranker_backend="lexical",
+            vector_store_backend="memory",
+            llm_provider="mock",
+            cache_enabled=False,
+            corpus_dir=str(PROJECT_ROOT / "data" / "corpus"),
+            golden_dataset_path=str(PROJECT_ROOT / "data" / "eval" / "golden_dataset.json"),
+        ),
+        chunk_sizes=(450,),
+        rrf_ks=(20, 60),
+        weight_pairs=((1.0, 1.0),),
+        max_cases=4,
+        save_path=tmp_path / "tuning.json",
+    )
+    assert len(trials) == 2
+    assert (tmp_path / "tuning.json").exists()

@@ -11,7 +11,7 @@ from rich.console import Console
 from rich.table import Table
 
 from hybrid_rag.config import Settings
-from hybrid_rag.evaluation import render_ablation_markdown, run_ablation_suite
+from hybrid_rag.evaluation import render_ablation_markdown, run_ablation_suite, sweep_hyperparameters
 from hybrid_rag.ingestion import load_corpus_directory
 from hybrid_rag.models import QueryRequest
 from hybrid_rag.retrieval.pipeline import HybridRAGPipeline
@@ -65,7 +65,12 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
     pipeline = HybridRAGPipeline(settings=settings)
     pipeline.ingest_documents(load_corpus_directory(settings.corpus_dir), rebuild=True)
-    report = run_ablation_suite(pipeline, top_k=args.top_k, save_reports=True)
+    report = run_ablation_suite(
+        pipeline,
+        top_k=args.top_k,
+        save_reports=True,
+        use_llm_judge=getattr(args, "llm_judge", False),
+    )
 
     table = Table(title="4-Way Hybrid RAG Ablation Benchmark")
     for col in ("Strategy", "Recall@k", "MRR@k", "NDCG@k", "Ctx Prec", "Ctx Rec", "Faithful", "Ans Rel", "p95 (ms)"):
@@ -89,6 +94,54 @@ def cmd_eval(args: argparse.Namespace) -> int:
     if args.ci and report.gate_check is not None and not report.gate_check.passed:
         console.print("[bold red]CI Regression Gate FAILED[/bold red]")
         return 1
+    return 0
+
+
+def cmd_tune(args: argparse.Namespace) -> int:
+    settings = Settings(
+        embedding_backend=args.embedding_backend or Settings().embedding_backend,
+        reranker_backend=args.reranker_backend or Settings().reranker_backend,
+        vector_store_backend="memory",
+        cache_enabled=False,
+    )
+    if args.fast:
+        settings.embedding_backend = "tfidf"
+        settings.reranker_backend = "lexical"
+
+    chunk_sizes = tuple(int(x.strip()) for x in args.chunk_sizes.split(",") if x.strip())
+    rrf_ks = tuple(int(x.strip()) for x in args.rrf_ks.split(",") if x.strip())
+    save_path = Path(settings.reports_dir) / "tuning_results.json"
+
+    trials = sweep_hyperparameters(
+        base_settings=settings,
+        chunk_sizes=chunk_sizes,
+        rrf_ks=rrf_ks,
+        strategy=args.strategy,
+        top_k=args.top_k,
+        max_cases=args.max_cases,
+        save_path=save_path,
+    )
+
+    table = Table(title=f"Hyperparameter Sweep ({args.strategy})")
+    for col in ("Chunk", "Overlap", "RRF k", "Dense W", "Sparse W", "Recall@k", "MRR@k", "Ctx Rec", "Faithful", "p95 (ms)", "Score"):
+        table.add_column(col, justify="right")
+
+    for t in trials[:10]:
+        table.add_row(
+            str(t.chunk_size),
+            str(t.chunk_overlap),
+            str(t.rrf_k),
+            f"{t.dense_weight:.1f}",
+            f"{t.sparse_weight:.1f}",
+            f"{t.recall_at_k:.3f}",
+            f"{t.mrr_at_k:.3f}",
+            f"{t.context_recall:.3f}",
+            f"{t.faithfulness:.3f}",
+            f"{t.p95_latency_ms:.1f}",
+            f"{t.composite_score:.4f}",
+        )
+    console.print(table)
+    console.print(f"[green]Saved {len(trials)} trials to {save_path}[/green]")
     return 0
 
 
@@ -121,7 +174,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_ev.add_argument("--sparse-backend", default=None, choices=["bm25", "fts5"])
     p_ev.add_argument("--reranker-backend", default=None)
     p_ev.add_argument("--vector-store", default=None)
+    p_ev.add_argument("--llm-judge", action="store_true", help="Score faithfulness/relevance using configured LLM")
     p_ev.set_defaults(func=cmd_eval)
+
+    p_tune = sub.add_parser("tune", help="Sweep chunk_size, rrf_k, and dense/sparse weights")
+    p_tune.add_argument("--strategy", default="hybrid_rrf_rerank", choices=["dense_only", "sparse_only", "hybrid_rrf", "hybrid_rrf_rerank"])
+    p_tune.add_argument("--top-k", type=int, default=5)
+    p_tune.add_argument("--chunk-sizes", default="350,450,600")
+    p_tune.add_argument("--rrf-ks", default="20,60")
+    p_tune.add_argument("--max-cases", type=int, default=None)
+    p_tune.add_argument("--fast", action="store_true", help="Use deterministic fast tfidf/lexical backends")
+    p_tune.add_argument("--embedding-backend", default=None)
+    p_tune.add_argument("--reranker-backend", default=None)
+    p_tune.set_defaults(func=cmd_tune)
 
     p_srv = sub.add_parser("serve", help="Start FastAPI server and dashboard UI")
     p_srv.add_argument("--host", default="127.0.0.1")

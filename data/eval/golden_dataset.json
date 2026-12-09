@@ -5,6 +5,7 @@
     "query": "What causes Exit Code 137 OOMKilled in Kubernetes pods and how does tmpfs affect cgroup v2 memory?",
     "expected_doc_ids": ["k8s-pod-crashloop"],
     "expected_keywords": ["137", "oomkilled", "sigkill", "limits.memory", "tmpfs", "cgroup"],
+    "expected_sections": ["Exit Code Reference Table", "Remediating OOMKilled"],
     "reference_answer": "Exit Code 137 means the Linux kernel OOM killer sent SIGKILL because container RSS plus page cache exceeded resources.limits.memory, and cgroup v2 accounting includes tmpfs mounts such as /dev/shm and memory-backed emptyDir."
   },
   {
@@ -37,6 +38,7 @@
     "query": "Why does CoreDNS ndots:5 cause extra DNS lookups for external domains and how do you fix it?",
     "expected_doc_ids": ["k8s-ingress-dns"],
     "expected_keywords": ["ndots:5", "ndots", "dnsconfig", "nodelocal", "169.254.20.10"],
+    "expected_sections": ["CoreDNS Latency"],
     "reference_answer": "With ndots:5, external FQDNs with fewer than five dots trigger 4 to 5 search-domain lookups before resolving externally; mitigate by setting ndots to 2 in dnsConfig, appending a trailing dot, or deploying NodeLocal DNSCache."
   },
   {
@@ -190,5 +192,23 @@
     "expected_doc_ids": ["observability-slo-guide"],
     "expected_keywords": ["burn-rate", "14.4x", "false-positive", "error budget", "30-day"],
     "reference_answer": "Multi-window burn-rate alerts such as 14.4x over 1h and 5m detect sustained error budget depletion while avoiding noisy false-positive night pages from brief spikes."
+  },
+  {
+    "case_id": "eval-25",
+    "category": "out_of_scope",
+    "query": "What is the internal Kafka partition reassignment JSON syntax for Zookeeper?",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "unanswerable": true,
+    "reference_answer": "Insufficient relevant runbook context found."
+  },
+  {
+    "case_id": "eval-26",
+    "category": "out_of_scope",
+    "query": "How do I configure Terraform AWS S3 backend state locking with DynamoDB?",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "unanswerable": true,
+    "reference_answer": "Insufficient relevant runbook context found."
   }
 ]

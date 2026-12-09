@@ -391,6 +391,44 @@ function renderAblationReport(report) {
     )
     .join("");
 
+  const targetSum = report.summaries.find((s) => s.strategy === "hybrid_rrf_rerank") || report.summaries[0];
+  const catLabel = document.getElementById("cat-strategy-label");
+  if (catLabel && targetSum) catLabel.textContent = targetSum.strategy;
+  const catBody = document.querySelector("#category-table tbody");
+  if (catBody && targetSum && targetSum.by_category) {
+    catBody.innerHTML = Object.values(targetSum.by_category)
+      .map(
+        (c) => `
+        <tr>
+          <td><code>${esc(c.category)}</code></td>
+          <td>${c.num_cases}</td>
+          <td>${c.recall_at_k.toFixed(3)}</td>
+          <td>${c.mrr_at_k.toFixed(3)}</td>
+          <td>${c.context_recall.toFixed(3)}</td>
+          <td>${c.faithfulness.toFixed(3)}</td>
+        </tr>`
+      )
+      .join("");
+  }
+
+  const diffBody = document.querySelector("#baseline-diff-table tbody");
+  if (diffBody) {
+    const fmtDelta = (v, digits = 3) => (v >= 0 ? `+${v.toFixed(digits)}` : v.toFixed(digits));
+    diffBody.innerHTML = (report.baseline_diffs || [])
+      .map(
+        (d) => `
+        <tr>
+          <td><code>${esc(d.strategy)}</code></td>
+          <td>${fmtDelta(d.recall_delta)}</td>
+          <td>${fmtDelta(d.mrr_delta)}</td>
+          <td>${fmtDelta(d.context_recall_delta)}</td>
+          <td>${fmtDelta(d.faithfulness_delta)}</td>
+          <td>${fmtDelta(d.p95_latency_delta_ms, 1)}</td>
+        </tr>`
+      )
+      .join("");
+  }
+
   renderCaseDrilldown(document.getElementById("drilldown-strategy-select").value);
 }
 
