@@ -189,9 +189,15 @@ class GroundedMockLLM(LLMProvider):
 class GeminiLLM(LLMProvider):
     """Google Gemini REST API provider."""
 
-    def __init__(self, api_key: str, model: str = "gemini-2.5-flash") -> None:
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "gemini-2.5-flash",
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
         self.api_key = api_key
         self.model = model
+        self.transport = transport
 
     def generate(
         self,
@@ -206,7 +212,7 @@ class GeminiLLM(LLMProvider):
             "contents": contents,
             "generationConfig": {"temperature": 0.1, "maxOutputTokens": 600},
         }
-        with httpx.Client(timeout=30.0) as client:
+        with httpx.Client(timeout=30.0, transport=self.transport) as client:
             resp = client.post(url, params={"key": self.api_key}, json=payload)
             resp.raise_for_status()
             data = resp.json()
@@ -237,7 +243,7 @@ class GeminiLLM(LLMProvider):
             "contents": contents,
             "generationConfig": {"temperature": 0.1, "maxOutputTokens": 600},
         }
-        with httpx.Client(timeout=60.0) as client:
+        with httpx.Client(timeout=60.0, transport=self.transport) as client:
             with client.stream("POST", url, params={"key": self.api_key, "alt": "sse"}, json=payload) as resp:
                 resp.raise_for_status()
                 for line in resp.iter_lines():
@@ -257,9 +263,15 @@ class GeminiLLM(LLMProvider):
 class OpenAILLM(LLMProvider):
     """OpenAI Chat Completions REST API provider."""
 
-    def __init__(self, api_key: str, model: str = "gpt-4o-mini") -> None:
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "gpt-4o-mini",
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
         self.api_key = api_key
         self.model = model
+        self.transport = transport
 
     def generate(
         self,
@@ -273,7 +285,7 @@ class OpenAILLM(LLMProvider):
             "temperature": 0.1,
             "messages": messages,
         }
-        with httpx.Client(timeout=30.0) as client:
+        with httpx.Client(timeout=30.0, transport=self.transport) as client:
             resp = client.post(
                 "https://api.openai.com/v1/chat/completions",
                 headers={"Authorization": f"Bearer {self.api_key}"},
@@ -304,7 +316,7 @@ class OpenAILLM(LLMProvider):
             "stream": True,
             "messages": messages,
         }
-        with httpx.Client(timeout=60.0) as client:
+        with httpx.Client(timeout=60.0, transport=self.transport) as client:
             with client.stream(
                 "POST",
                 "https://api.openai.com/v1/chat/completions",
@@ -327,9 +339,15 @@ class OpenAILLM(LLMProvider):
 class OllamaLLM(LLMProvider):
     """Local Ollama REST API provider."""
 
-    def __init__(self, base_url: str = "http://localhost:11434", model: str = "llama3.1:8b") -> None:
+    def __init__(
+        self,
+        base_url: str = "http://localhost:11434",
+        model: str = "llama3.1:8b",
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
+        self.transport = transport
 
     def generate(
         self,
@@ -343,7 +361,7 @@ class OllamaLLM(LLMProvider):
             "stream": False,
             "messages": messages,
         }
-        with httpx.Client(timeout=60.0) as client:
+        with httpx.Client(timeout=60.0, transport=self.transport) as client:
             resp = client.post(f"{self.base_url}/api/chat", json=payload)
             resp.raise_for_status()
             data = resp.json()
@@ -368,7 +386,7 @@ class OllamaLLM(LLMProvider):
             "stream": True,
             "messages": messages,
         }
-        with httpx.Client(timeout=60.0) as client:
+        with httpx.Client(timeout=60.0, transport=self.transport) as client:
             with client.stream("POST", f"{self.base_url}/api/chat", json=payload) as resp:
                 resp.raise_for_status()
                 for line in resp.iter_lines():

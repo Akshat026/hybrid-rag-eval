@@ -1,10 +1,11 @@
 """Unit tests for ingestion, technical BM25 tokenization, RRF fusion, and reranking."""
 
+import json
 from pathlib import Path
 
 from hybrid_rag.config import PROJECT_ROOT, Settings
 from hybrid_rag.generation.llm import LLMGeneration, LLMProvider
-from hybrid_rag.ingestion import chunk_document, load_corpus_directory
+from hybrid_rag.ingestion import chunk_document, load_corpus_directory, load_document_from_bytes
 from hybrid_rag.models import ChatTurn, Chunk, Document, QueryRequest, RetrievedChunk
 from hybrid_rag.retrieval import (
     BM25Retriever,
@@ -273,3 +274,69 @@ def test_condense_follow_up_query():
     assert "137" in condensed
     assert "oomkilled" in condensed
     assert "kubernetes" in condensed
+
+
+def test_json_and_pdf_document_loading():
+    json_payload = json.dumps({
+        "doc_id": "custom-json-sop",
+        "title": "JSON Incident SOP",
+        "content": "# JSON Incident SOP\nEscalate SEV-1 outages within 5 minutes.",
+        "metadata": {"owner": "Incident Command", "tier": "0"},
+    }).encode("utf-8")
+    doc_json = load_document_from_bytes("incident.json", json_payload)
+    assert doc_json.doc_id == "custom-json-sop"
+    assert doc_json.doc_type == "json"
+    assert doc_json.metadata["owner"] == "Incident Command"
+    assert doc_json.metadata["tier"] == "0"
+
+    raw_json_obj = load_document_from_bytes("raw.json", b'{"service": "payments", "sla": "99.99%"}')
+    assert raw_json_obj.doc_type == "json"
+    assert "payments" in raw_json_obj.content
+
+    minimal_pdf = (
+        b"%PDF-1.4\n"
+        b"1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n"
+        b"2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n"
+        b"3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>endobj\n"
+        b"4 0 obj<< /Length 44 >>stream\nBT /F1 12 Tf 10 100 Td (Exit Code 137) Tj ET\nendstream\nendobj\n"
+        b"5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj\n"
+        b"xref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000334 00000 n \n"
+        b"trailer<< /Size 6 /Root 1 0 R >>\nstartxref\n404\n%%EOF"
+    )
+    doc_pdf = load_document_from_bytes("k8s_notes.pdf", minimal_pdf)
+    assert doc_pdf.doc_type == "pdf"
+    assert "Exit Code 137" in doc_pdf.content
+
+
+def test_qdrant_disk_persistence_and_bm25_hydration(tmp_path: Path):
+    q_dir = tmp_path / "qdrant_db"
+    bm25_file = tmp_path / "bm25_index.json"
+    settings = Settings(
+        embedding_backend="tfidf",
+        reranker_backend="lexical",
+        vector_store_backend="qdrant",
+        qdrant_path=str(q_dir),
+        bm25_index_path=str(bm25_file),
+        cache_enabled=False,
+    )
+    docs = [
+        Document(
+            doc_id="persist-doc",
+            title="Persistence Runbook",
+            source="persist.md",
+            content="# Persistence Runbook\nVerify Qdrant WAL and SQLSTATE 40P01 recovery.",
+        )
+    ]
+
+    p1 = HybridRAGPipeline(settings=settings)
+    assert p1.ingest_documents(docs, rebuild=True) == 1
+    assert bm25_file.exists()
+    p1.vector_store.client.close()
+
+    # Re-open from disk with a fresh pipeline and confirm BM25 hydrates automatically
+    p2 = HybridRAGPipeline(settings=settings)
+    assert p2.ensure_corpus_loaded() == 1
+    assert len(p2.bm25.chunks) == 1
+    resp = p2.query(QueryRequest(query="SQLSTATE 40P01", strategy="hybrid_rrf_rerank", top_k=1))
+    assert resp.retrieved_chunks[0].chunk.doc_id == "persist-doc"
+    p2.vector_store.client.close()

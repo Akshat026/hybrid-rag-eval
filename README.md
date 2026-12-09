@@ -80,10 +80,10 @@ cp .env.example .env
 python -m hybrid_rag.cli serve --port 8000
 ```
 Open `http://127.0.0.1:8000` in your browser to:
-- Query the runbooks across `hybrid_rrf_rerank`, `hybrid_rrf`, `dense_only`, and `sparse_only`
-- Inspect per-stage latency waterfalls, semantic cache hits, and per-chunk **Dense / BM25 / RRF / Rerank** scores
-- Run the 4-way ablation benchmark and view CI regression gate status
-- Upload custom `.md`, `.txt`, `.pdf`, or `.json` documents live
+- Query the runbooks across `hybrid_rrf_rerank`, `hybrid_rrf`, `dense_only`, and `sparse_only` with **live SSE streaming** (`POST /api/query/stream`), **multi-turn conversation sessions**, **metadata filtering** (`doc_id`, `owner`, `service_scope`), and **low-confidence refusal thresholds**
+- Inspect per-stage latency waterfalls, namespaced/TTL semantic cache hits, citation validation, and per-chunk **Dense / BM25 / RRF / Rerank** scores
+- Run the 4-way ablation benchmark and view **Category Breakdowns**, **Baseline Diffs**, and CI regression gate status
+- Upload or delete custom `.md`, `.txt`, `.pdf`, or `.json` documents live (`DELETE /api/corpus/{doc_id}`)
 
 ### 4. CLI Commands
 ```bash
@@ -96,15 +96,25 @@ python -m hybrid_rag.cli query "How do I fix PostgreSQL SQLSTATE 40P01 deadlocks
 # Run full HuggingFace + CrossEncoder ablation & CI gate
 python -m hybrid_rag.cli eval --ci
 
-# Run fast deterministic offline CI gate (no model downloads)
+# Run fast deterministic offline CI gate (no model downloads; supports --sparse-backend fts5 and --llm-judge)
 python -m hybrid_rag.cli eval --ci --ci-fast
+
+# Sweep chunk_size, rrf_k, and dense/sparse weights
+python -m hybrid_rag.cli tune --fast
 ```
+
+### 5. Docker Deployment (API + Standalone Qdrant)
+```bash
+docker compose up --build
+```
+This starts a standalone `qdrant/qdrant` container (`:6333`) alongside the FastAPI app (`:8000`) configured with SQLite FTS5 (`SPARSE_BACKEND=fts5`) and persistent Docker volumes. Set `API_KEY`, `RATE_LIMIT_RPM`, and `MAX_UPLOAD_BYTES` in `.env` for production hardening.
 
 ---
 
 ## Automated Regression CI
 
 `.github/workflows/rag-eval-ci.yml` runs on every push and pull request:
-1. Executes `pytest -v` covering chunking, technical BM25 tokenization, RRF fusion, semantic cache hit/invalidation, IR/faithfulness metrics, and FastAPI endpoints.
-2. Runs `python -m hybrid_rag.cli eval --ci --ci-fast` against `config/eval_thresholds_fast.yaml` (or `config/eval_thresholds.yaml` for full neural runs), failing the build if retrieval or faithfulness metrics regress.
-3. Publishes the Markdown ablation table directly to `$GITHUB_STEP_SUMMARY` and uploads `reports/` as a build artifact.
+1. Runs `ruff check src tests` for linting and import formatting.
+2. Executes `pytest -v` covering code/table-aware chunking, technical BM25/FTS5 retrieval, metadata filtering, RRF fusion, namespaced semantic cache TTL/eviction, SSE streaming, multi-turn sessions, API auth/rate-limiting, mocked LLM providers, and IR/faithfulness/judge metrics.
+3. Runs `python -m hybrid_rag.cli eval --ci --ci-fast` against `config/eval_thresholds_fast.yaml` (or `config/eval_thresholds.yaml` for full neural runs), failing the build if retrieval or faithfulness metrics regress.
+4. Publishes the Markdown ablation table (including category breakdowns and baseline diffs) to `$GITHUB_STEP_SUMMARY` and uploads `reports/` as a build artifact.

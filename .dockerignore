@@ -1,0 +1,13 @@
+.git/
+.venv/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.env
+data/qdrant_db/
+data/semantic_cache.db*
+data/bm25_index.*
+data/sparse_fts5.db*
+reports/latest_ablation.json
+reports/tuning_results.json
