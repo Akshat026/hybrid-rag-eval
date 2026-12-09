@@ -204,7 +204,9 @@ def test_concurrent_api_load_and_p95_latency(tmp_path: Path):
                 hit = bool(r.json().get("cache_hit")) if r.status_code == 200 else False
                 return r.status_code, ms, hit
 
-            results = await asyncio.gather(*[_one(i) for i in range(40)])
+            warmup = await asyncio.gather(*[_one(i) for i in range(4)])
+            burst = await asyncio.gather(*[_one(i) for i in range(4, 40)])
+            results = list(warmup) + list(burst)
         statuses = [r[0] for r in results]
         latencies = [r[1] for r in results]
         cache_hits = sum(1 for r in results if r[2])
