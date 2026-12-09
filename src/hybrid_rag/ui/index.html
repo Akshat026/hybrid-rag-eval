@@ -55,6 +55,20 @@
                 Top-K
                 <input id="topk-input" type="number" min="1" max="15" value="5" />
               </label>
+              <label>
+                Doc Filter
+                <select id="doc-filter-select">
+                  <option value="">All Runbooks</option>
+                </select>
+              </label>
+              <label>
+                Min Score
+                <input id="min-score-input" type="number" step="0.05" min="0" max="10" placeholder="Off" />
+              </label>
+              <label class="checkbox-label">
+                <input id="expand-checkbox" type="checkbox" checked />
+                Query Expansion
+              </label>
               <label class="checkbox-label">
                 <input id="cache-checkbox" type="checkbox" checked />
                 Semantic Cache

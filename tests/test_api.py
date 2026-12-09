@@ -61,6 +61,37 @@ def test_api_end_to_end_query_cache_ingest_and_eval(tmp_path: Path):
         assert d2["cache_hit"] is True
         assert d2["cache_similarity"] >= 0.99
 
+        # Filtered query must NOT collide with unfiltered cache and must respect metadata filter
+        r_filtered = client.post(
+            "/api/query",
+            json={
+                "query": "How do you triage PostgreSQL SQLSTATE 40P01 deadlocks?",
+                "strategy": "hybrid_rrf_rerank",
+                "top_k": 4,
+                "use_cache": True,
+                "filters": {"doc_id": "k8s-pod-crashloop"},
+            },
+        )
+        assert r_filtered.status_code == 200
+        d_filt = r_filtered.json()
+        assert d_filt["cache_hit"] is False
+        assert all(rc["chunk"]["doc_id"] == "k8s-pod-crashloop" for rc in d_filt["retrieved_chunks"])
+
+        # High min_score triggers insufficient_context refusal
+        r_refusal = client.post(
+            "/api/query",
+            json={
+                "query": "How do you triage PostgreSQL SQLSTATE 40P01 deadlocks?",
+                "strategy": "hybrid_rrf_rerank",
+                "top_k": 4,
+                "use_cache": False,
+                "min_score": 999.0,
+            },
+        )
+        assert r_refusal.status_code == 200
+        assert r_refusal.json()["insufficient_context"] is True
+        assert r_refusal.json()["citations"] == []
+
         # Live ingestion + re-ingestion cleanup + deletion
         r_ing = client.post(
             "/api/ingest",

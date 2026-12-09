@@ -47,11 +47,14 @@ def cmd_query(args: argparse.Namespace) -> int:
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
+    base = Settings()
     settings = Settings(
-        embedding_backend=args.embedding_backend or Settings().embedding_backend,
-        reranker_backend=args.reranker_backend or Settings().reranker_backend,
-        vector_store_backend=args.vector_store or Settings().vector_store_backend,
+        embedding_backend=args.embedding_backend or base.embedding_backend,
+        sparse_backend=args.sparse_backend or base.sparse_backend,
+        reranker_backend=args.reranker_backend or base.reranker_backend,
+        vector_store_backend=args.vector_store or base.vector_store_backend,
         qdrant_path=":memory:",
+        fts5_db_path=":memory:",
         cache_db_path=":memory:",
     )
     if args.ci_fast:
@@ -115,6 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ev.add_argument("--ci", action="store_true", help="Exit non-zero if regression gate fails")
     p_ev.add_argument("--ci-fast", action="store_true", help="Use deterministic fast tfidf/lexical/memory backends")
     p_ev.add_argument("--embedding-backend", default=None)
+    p_ev.add_argument("--sparse-backend", default=None, choices=["bm25", "fts5"])
     p_ev.add_argument("--reranker-backend", default=None)
     p_ev.add_argument("--vector-store", default=None)
     p_ev.set_defaults(func=cmd_eval)

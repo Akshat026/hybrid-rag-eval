@@ -30,8 +30,10 @@ class Settings(BaseSettings):
     qdrant_api_key: str | None = None
     qdrant_collection: str = "hybrid_rag_chunks"
 
-    # Sparse BM25 persistence
-    bm25_index_path: str = str(PROJECT_ROOT / "data" / "bm25_index.pkl")
+    # Sparse retrieval persistence & backend
+    sparse_backend: Literal["bm25", "fts5"] = "bm25"
+    bm25_index_path: str = str(PROJECT_ROOT / "data" / "bm25_index.json")
+    fts5_db_path: str = str(PROJECT_ROOT / "data" / "sparse_fts5.db")
 
     # LLM Provider
     llm_provider: Literal["mock", "gemini", "openai", "ollama"] = "mock"
@@ -57,6 +59,8 @@ class Settings(BaseSettings):
     rrf_k: int = 60
     dense_weight: float = 1.0
     sparse_weight: float = 1.0
+    query_expansion_enabled: bool = True
+    min_relevance_score: float | None = None
 
     # Corpus & Eval defaults
     corpus_dir: str = str(PROJECT_ROOT / "data" / "corpus")

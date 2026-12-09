@@ -12,11 +12,22 @@ from hybrid_rag.models import Document
 
 _DOC_ID_RE = re.compile(r"\*\*Document ID:\*\*\s*`([^`]+)`")
 _H1_RE = re.compile(r"^#\s+(.+)$", re.MULTILINE)
+_META_LINE_RE = re.compile(r"^\*\*(Service Scope|Owner|Tags|Service):\*\*\s*(.+?)\s*$", re.MULTILINE)
 
 
 def _slugify(name: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name.strip().lower()).strip("-")
     return slug or "document"
+
+
+def _extract_markdown_metadata(content: str, doc_type: str) -> dict[str, str]:
+    metadata: dict[str, str] = {"doc_type": doc_type}
+    for match in _META_LINE_RE.finditer(content):
+        key = match.group(1).strip().lower().replace(" ", "_")
+        val = match.group(2).strip().strip("`")
+        if val:
+            metadata[key] = val
+    return metadata
 
 
 def load_document_from_bytes(filename: str, raw_bytes: bytes) -> Document:
@@ -34,12 +45,17 @@ def load_document_from_bytes(filename: str, raw_bytes: bytes) -> Document:
     elif ext == ".json":
         payload = json.loads(raw_bytes.decode("utf-8"))
         if isinstance(payload, dict) and "content" in payload:
+            raw_meta = payload.get("metadata")
+            metadata = {"doc_type": "json"}
+            if isinstance(raw_meta, dict):
+                metadata.update({str(k): str(v) for k, v in raw_meta.items() if v is not None})
             return Document(
                 doc_id=str(payload.get("doc_id") or _slugify(stem)),
                 title=str(payload.get("title") or stem),
                 source=filename,
                 content=str(payload["content"]),
                 doc_type="json",
+                metadata=metadata,
             )
         content = json.dumps(payload, indent=2)
         doc_type = "json"
@@ -59,6 +75,7 @@ def load_document_from_bytes(filename: str, raw_bytes: bytes) -> Document:
         source=filename,
         content=content,
         doc_type=doc_type,
+        metadata=_extract_markdown_metadata(content, doc_type=doc_type),
     )
 
 

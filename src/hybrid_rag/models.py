@@ -35,6 +35,7 @@ class Chunk(BaseModel):
     text: str
     char_start: int = 0
     char_end: int = 0
+    metadata: dict[str, str] = Field(default_factory=dict)
 
 
 class RetrievedChunk(BaseModel):
@@ -70,16 +71,21 @@ class QueryRequest(BaseModel):
     strategy: RetrievalStrategy = "hybrid_rrf_rerank"
     top_k: int = Field(default=5, ge=1, le=20)
     use_cache: bool = True
+    filters: dict[str, str] | None = None
+    min_score: float | None = None
+    expand_query: bool | None = None
 
 
 class QueryResponse(BaseModel):
     """Complete RAG response with citations, retrieved evidence, and telemetry."""
 
     query: str
+    expanded_query: str | None = None
     strategy: RetrievalStrategy
     answer: str
     citations: list[str] = Field(default_factory=list)
     invalid_citations: list[str] = Field(default_factory=list)
+    insufficient_context: bool = False
     retrieved_chunks: list[RetrievedChunk] = Field(default_factory=list)
     cache_hit: bool = False
     cache_similarity: float | None = None

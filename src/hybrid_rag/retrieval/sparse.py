@@ -1,14 +1,16 @@
-"""Sparse BM25 retriever with technical-token-preserving tokenization."""
+"""Sparse BM25 and SQLite FTS5 retrievers with technical-token-preserving tokenization."""
 
 from __future__ import annotations
 
-import pickle
+import json
 import re
+import sqlite3
 from pathlib import Path
 
 from rank_bm25 import BM25Okapi
 
 from hybrid_rag.models import Chunk
+from hybrid_rag.retrieval.vector_store import chunk_matches_filters
 
 # Matches alphanumeric tokens including internal :, -, _, . (e.g. ndots:5, SQLSTATE, 40P01, 502)
 _COMPOUND_RE = re.compile(r"[a-zA-Z0-9]+(?:[:._-][a-zA-Z0-9]+)*")
@@ -70,7 +72,12 @@ class BM25Retriever:
             self.index_chunks(remaining)
         return removed
 
-    def search(self, query: str, top_k: int = 20) -> list[tuple[Chunk, float]]:
+    def search(
+        self,
+        query: str,
+        top_k: int = 20,
+        filters: dict[str, str] | None = None,
+    ) -> list[tuple[Chunk, float]]:
         """Return top_k (Chunk, bm25_score) pairs sorted descending."""
         if not self._bm25 or not self._chunks:
             return []
@@ -78,20 +85,169 @@ class BM25Retriever:
         if not q_tokens:
             return []
         scores = self._bm25.get_scores(q_tokens)
-        ranked_indices = sorted(range(len(scores)), key=lambda i: float(scores[i]), reverse=True)[:top_k]
+        candidate_indices = [i for i, chunk in enumerate(self._chunks) if chunk_matches_filters(chunk, filters)]
+        ranked_indices = sorted(candidate_indices, key=lambda i: float(scores[i]), reverse=True)[:top_k]
         return [(self._chunks[i], float(scores[i])) for i in ranked_indices if float(scores[i]) > 0.0]
 
     def save(self, path: str | Path) -> None:
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("wb") as fh:
-            pickle.dump({"chunks": self._chunks}, fh)
+        payload = {"chunks": [c.model_dump() for c in self._chunks]}
+        target.write_text(json.dumps(payload), encoding="utf-8")
 
     def load(self, path: str | Path) -> bool:
         target = Path(path)
         if not target.exists():
             return False
-        with target.open("rb") as fh:
-            data = pickle.load(fh)
-        self.index_chunks(data.get("chunks", []))
+        try:
+            data = json.loads(target.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return False
+        chunks = [Chunk.model_validate(item) for item in data.get("chunks", [])]
+        self.index_chunks(chunks)
         return True
+
+
+class SQLiteFTS5Retriever:
+    """Disk- or memory-backed SQLite FTS5 sparse retriever using technical tokenization."""
+
+    def __init__(self, db_path: str | Path = ":memory:") -> None:
+        self.db_path = str(db_path)
+        if self.db_path != ":memory:":
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=30.0)
+        if self.db_path != ":memory:":
+            self._conn.execute("PRAGMA journal_mode=WAL")
+        self._init_schema()
+        self._chunks: list[Chunk] = self._load_all_chunks()
+
+    def _init_schema(self) -> None:
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS fts_chunks (
+                chunk_id TEXT PRIMARY KEY,
+                doc_id TEXT NOT NULL,
+                chunk_json TEXT NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS fts_index USING fts5(
+                chunk_id UNINDEXED,
+                tokens
+            )
+            """
+        )
+        self._conn.commit()
+
+    def _load_all_chunks(self) -> list[Chunk]:
+        rows = self._conn.execute("SELECT chunk_json FROM fts_chunks ORDER BY rowid").fetchall()
+        return [Chunk.model_validate_json(row[0]) for row in rows]
+
+    @property
+    def chunks(self) -> list[Chunk]:
+        return list(self._chunks)
+
+    def _tokens_text(self, chunk: Chunk) -> str:
+        return " ".join(tokenize_technical(f"{chunk.title} {chunk.section} {chunk.text}"))
+
+    def index_chunks(self, chunks: list[Chunk]) -> None:
+        """Replace the FTS5 index with the given chunks."""
+        self._conn.execute("DELETE FROM fts_chunks")
+        self._conn.execute("DELETE FROM fts_index")
+        if chunks:
+            self._conn.executemany(
+                "INSERT INTO fts_chunks (chunk_id, doc_id, chunk_json) VALUES (?, ?, ?)",
+                [(c.chunk_id, c.doc_id, c.model_dump_json()) for c in chunks],
+            )
+            self._conn.executemany(
+                "INSERT INTO fts_index (chunk_id, tokens) VALUES (?, ?)",
+                [(c.chunk_id, self._tokens_text(c)) for c in chunks],
+            )
+        self._conn.commit()
+        self._chunks = list(chunks)
+
+    def upsert_chunks(self, new_chunks: list[Chunk]) -> None:
+        """Insert or update chunks cleanly in FTS5."""
+        if not new_chunks:
+            return
+        for chunk in new_chunks:
+            self._conn.execute("DELETE FROM fts_index WHERE chunk_id = ?", (chunk.chunk_id,))
+            self._conn.execute(
+                "INSERT OR REPLACE INTO fts_chunks (chunk_id, doc_id, chunk_json) VALUES (?, ?, ?)",
+                (chunk.chunk_id, chunk.doc_id, chunk.model_dump_json()),
+            )
+            self._conn.execute(
+                "INSERT INTO fts_index (chunk_id, tokens) VALUES (?, ?)",
+                (chunk.chunk_id, self._tokens_text(chunk)),
+            )
+        self._conn.commit()
+        self._chunks = self._load_all_chunks()
+
+    def delete_by_doc_id(self, doc_id: str) -> int:
+        """Remove all chunks belonging to a document ID."""
+        rows = self._conn.execute("SELECT chunk_id FROM fts_chunks WHERE doc_id = ?", (doc_id,)).fetchall()
+        if not rows:
+            return 0
+        cids = [(r[0],) for r in rows]
+        self._conn.executemany("DELETE FROM fts_index WHERE chunk_id = ?", cids)
+        self._conn.execute("DELETE FROM fts_chunks WHERE doc_id = ?", (doc_id,))
+        self._conn.commit()
+        self._chunks = self._load_all_chunks()
+        return len(rows)
+
+    def search(
+        self,
+        query: str,
+        top_k: int = 20,
+        filters: dict[str, str] | None = None,
+    ) -> list[tuple[Chunk, float]]:
+        """Return top_k (Chunk, bm25_score) pairs using SQLite FTS5 bm25()."""
+        q_tokens = tokenize_technical(query)
+        if not q_tokens or not self._chunks:
+            return []
+
+        unique_tokens = list(dict.fromkeys(q_tokens))
+        match_expr = " OR ".join('"' + tok.replace('"', '""') + '"' for tok in unique_tokens)
+        fetch_limit = top_k * 5 if filters else top_k
+
+        rows = self._conn.execute(
+            """
+            SELECT c.chunk_json, -bm25(fts_index) AS score
+            FROM fts_index
+            JOIN fts_chunks c ON c.chunk_id = fts_index.chunk_id
+            WHERE fts_index MATCH ?
+            ORDER BY score DESC
+            LIMIT ?
+            """,
+            (match_expr, fetch_limit),
+        ).fetchall()
+
+        results: list[tuple[Chunk, float]] = []
+        for chunk_json, score in rows:
+            chunk = Chunk.model_validate_json(chunk_json)
+            if chunk_matches_filters(chunk, filters):
+                results.append((chunk, max(0.0, float(score))))
+                if len(results) >= top_k:
+                    break
+        return results
+
+    def save(self, path: str | Path) -> None:
+        return None
+
+    def load(self, path: str | Path) -> bool:
+        self._chunks = self._load_all_chunks()
+        return bool(self._chunks)
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+def build_sparse_retriever(backend: str = "bm25", fts5_db_path: str | Path = ":memory:") -> BM25Retriever | SQLiteFTS5Retriever:
+    """Factory returning the configured sparse retriever backend."""
+    if backend == "bm25":
+        return BM25Retriever()
+    if backend == "fts5":
+        return SQLiteFTS5Retriever(db_path=fts5_db_path)
+    raise ValueError(f"Unsupported sparse backend: {backend}")

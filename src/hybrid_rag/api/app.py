@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from hybrid_rag.config import Settings
 from hybrid_rag.evaluation import run_ablation_suite
 from hybrid_rag.ingestion import load_document_from_bytes
+from hybrid_rag.ingestion.loader import _extract_markdown_metadata
 from hybrid_rag.models import AblationReport, Document, QueryRequest, QueryResponse
 from hybrid_rag.retrieval.pipeline import HybridRAGPipeline
 
@@ -55,9 +57,12 @@ def create_app(
             "status": "ok",
             "embedding_backend": rag.settings.embedding_backend,
             "embedding_model": rag.settings.embedding_model,
+            "sparse_backend": rag.settings.sparse_backend,
             "reranker_backend": rag.settings.reranker_backend,
             "llm_provider": rag.settings.llm_provider,
             "vector_store": rag.settings.vector_store_backend,
+            "query_expansion_enabled": rag.settings.query_expansion_enabled,
+            "min_relevance_score": rag.settings.min_relevance_score,
             "indexed_chunks": rag.vector_store.count(),
             "cache": rag.cache.stats() if rag.cache else None,
         }
@@ -82,18 +87,33 @@ def create_app(
         file: UploadFile | None = File(default=None),
         title: str | None = Form(default=None),
         raw_text: str | None = Form(default=None),
+        metadata_json: str | None = Form(default=None),
     ) -> dict:
         rag = _get_pipeline()
         docs: list[Document] = []
+        extra_meta: dict[str, str] = {}
+        if metadata_json and metadata_json.strip():
+            try:
+                parsed_meta = json.loads(metadata_json)
+            except json.JSONDecodeError as exc:
+                raise HTTPException(status_code=400, detail="metadata_json must be valid JSON.") from exc
+            if not isinstance(parsed_meta, dict):
+                raise HTTPException(status_code=400, detail="metadata_json must be a JSON object.")
+            extra_meta = {str(k): str(v) for k, v in parsed_meta.items() if v is not None}
 
         if file is not None:
             raw_bytes = await file.read()
             if not raw_bytes:
                 raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-            docs.append(load_document_from_bytes(file.filename or "upload.md", raw_bytes))
+            doc = load_document_from_bytes(file.filename or "upload.md", raw_bytes)
+            if extra_meta:
+                doc.metadata.update(extra_meta)
+            docs.append(doc)
         elif raw_text and raw_text.strip():
             doc_title = (title or "Custom Runbook").strip()
             slug = doc_title.lower().replace(" ", "-")
+            meta = _extract_markdown_metadata(raw_text.strip(), doc_type="markdown")
+            meta.update(extra_meta)
             docs.append(
                 Document(
                     doc_id=f"custom-{slug[:24]}",
@@ -101,6 +121,7 @@ def create_app(
                     source="inline-upload",
                     content=raw_text.strip(),
                     doc_type="markdown",
+                    metadata=meta,
                 )
             )
         else:

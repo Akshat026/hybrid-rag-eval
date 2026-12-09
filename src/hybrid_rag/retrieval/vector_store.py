@@ -12,9 +12,24 @@ from qdrant_client.http import models as qm
 
 from hybrid_rag.models import Chunk
 
+_TOP_LEVEL_CHUNK_FIELDS = frozenset({"chunk_id", "doc_id", "title", "source", "section"})
+
 
 def _chunk_uuid(chunk_id: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_DNS, chunk_id))
+
+
+def chunk_matches_filters(chunk: Chunk, filters: dict[str, str] | None) -> bool:
+    """Return True if chunk satisfies all exact-match metadata/field filters."""
+    if not filters:
+        return True
+    for key, expected in filters.items():
+        if key in _TOP_LEVEL_CHUNK_FIELDS:
+            if str(getattr(chunk, key, "")) != str(expected):
+                return False
+        elif chunk.metadata.get(key) != str(expected):
+            return False
+    return True
 
 
 class VectorStore(ABC):
@@ -25,7 +40,12 @@ class VectorStore(ABC):
         """Insert or update chunks with their dense embeddings."""
 
     @abstractmethod
-    def search(self, query_vector: list[float], top_k: int = 20) -> list[tuple[Chunk, float]]:
+    def search(
+        self,
+        query_vector: list[float],
+        top_k: int = 20,
+        filters: dict[str, str] | None = None,
+    ) -> list[tuple[Chunk, float]]:
         """Return top_k (Chunk, cosine_similarity) pairs."""
 
     @abstractmethod
@@ -59,15 +79,23 @@ class InMemoryVectorStore(VectorStore):
             norm = float(np.linalg.norm(arr))
             self._vectors[chunk.chunk_id] = arr / norm if norm > 0 else arr
 
-    def search(self, query_vector: list[float], top_k: int = 20) -> list[tuple[Chunk, float]]:
+    def search(
+        self,
+        query_vector: list[float],
+        top_k: int = 20,
+        filters: dict[str, str] | None = None,
+    ) -> list[tuple[Chunk, float]]:
         if not self._chunks:
             return []
+        ids = [cid for cid, chunk in self._chunks.items() if chunk_matches_filters(chunk, filters)]
+        if not ids:
+            return []
+
         q = np.asarray(query_vector, dtype=np.float32)
         q_norm = float(np.linalg.norm(q))
         if q_norm > 0:
             q = q / q_norm
 
-        ids = list(self._chunks.keys())
         mat = np.stack([self._vectors[cid] for cid in ids])
         scores = mat @ q
         top_idx = np.argsort(-scores)[:top_k]
@@ -139,10 +167,28 @@ class QdrantVectorStore(VectorStore):
         ]
         self.client.upsert(collection_name=self.collection_name, points=points)
 
-    def search(self, query_vector: list[float], top_k: int = 20) -> list[tuple[Chunk, float]]:
+    def _build_qdrant_filter(self, filters: dict[str, str] | None) -> qm.Filter | None:
+        if not filters:
+            return None
+        conditions = [
+            qm.FieldCondition(
+                key=k if k in _TOP_LEVEL_CHUNK_FIELDS else f"metadata.{k}",
+                match=qm.MatchValue(value=str(v)),
+            )
+            for k, v in filters.items()
+        ]
+        return qm.Filter(must=conditions)
+
+    def search(
+        self,
+        query_vector: list[float],
+        top_k: int = 20,
+        filters: dict[str, str] | None = None,
+    ) -> list[tuple[Chunk, float]]:
         response = self.client.query_points(
             collection_name=self.collection_name,
             query=query_vector,
+            query_filter=self._build_qdrant_filter(filters),
             limit=top_k,
             with_payload=True,
         )

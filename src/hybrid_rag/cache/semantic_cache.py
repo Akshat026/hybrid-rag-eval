@@ -44,6 +44,7 @@ class SemanticCache:
             CREATE TABLE IF NOT EXISTS semantic_cache (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 namespace TEXT NOT NULL DEFAULT 'default',
+                filters_key TEXT NOT NULL DEFAULT '',
                 query TEXT NOT NULL,
                 strategy TEXT NOT NULL,
                 top_k INTEGER NOT NULL,
@@ -56,8 +57,10 @@ class SemanticCache:
         cols = {row[1] for row in self._conn.execute("PRAGMA table_info(semantic_cache)").fetchall()}
         if "namespace" not in cols:
             self._conn.execute("ALTER TABLE semantic_cache ADD COLUMN namespace TEXT NOT NULL DEFAULT 'default'")
+        if "filters_key" not in cols:
+            self._conn.execute("ALTER TABLE semantic_cache ADD COLUMN filters_key TEXT NOT NULL DEFAULT ''")
         self._conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_cache_lookup ON semantic_cache(namespace, strategy, top_k)"
+            "CREATE INDEX IF NOT EXISTS idx_cache_lookup ON semantic_cache(namespace, strategy, top_k, filters_key)"
         )
         self._conn.commit()
 
@@ -90,19 +93,26 @@ class SemanticCache:
         self._conn.commit()
         return int(cur.rowcount or 0)
 
+    def _filters_key(self, filters: dict[str, str] | None) -> str:
+        if not filters:
+            return ""
+        return json.dumps({str(k): str(v) for k, v in sorted(filters.items())}, separators=(",", ":"))
+
     def lookup(
         self,
         query_vector: list[float],
         strategy: RetrievalStrategy,
         top_k: int,
         namespace: str | None = None,
+        filters: dict[str, str] | None = None,
     ) -> tuple[QueryResponse, float] | None:
         """Return cached QueryResponse and similarity score if >= threshold."""
         self._prune_expired()
         ns = namespace or self.namespace
+        f_key = self._filters_key(filters)
         rows = self._conn.execute(
-            "SELECT embedding_json, response_json FROM semantic_cache WHERE namespace = ? AND strategy = ? AND top_k = ?",
-            (ns, strategy, top_k),
+            "SELECT embedding_json, response_json FROM semantic_cache WHERE namespace = ? AND strategy = ? AND top_k = ? AND filters_key = ?",
+            (ns, strategy, top_k, f_key),
         ).fetchall()
 
         if not rows:
@@ -145,17 +155,20 @@ class SemanticCache:
         top_k: int,
         response: QueryResponse,
         namespace: str | None = None,
+        filters: dict[str, str] | None = None,
     ) -> None:
         """Persist a query embedding and its response."""
         self._prune_expired()
         ns = namespace or self.namespace
+        f_key = self._filters_key(filters)
         self._conn.execute(
             """
-            INSERT INTO semantic_cache (namespace, query, strategy, top_k, embedding_json, response_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO semantic_cache (namespace, filters_key, query, strategy, top_k, embedding_json, response_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 ns,
+                f_key,
                 query,
                 strategy,
                 top_k,

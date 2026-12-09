@@ -55,11 +55,16 @@ async function runQuery() {
   btn.textContent = "Running...";
 
   try {
+    const docFilter = document.getElementById("doc-filter-select")?.value;
+    const minScoreRaw = document.getElementById("min-score-input")?.value?.trim();
     const payload = {
       query,
       strategy: document.getElementById("strategy-select").value,
       top_k: Number(document.getElementById("topk-input").value || 5),
       use_cache: document.getElementById("cache-checkbox").checked,
+      expand_query: document.getElementById("expand-checkbox")?.checked ?? true,
+      filters: docFilter ? { doc_id: docFilter } : null,
+      min_score: minScoreRaw ? Number(minScoreRaw) : null,
     };
     const res = await fetch("/api/query", {
       method: "POST",
@@ -82,10 +87,18 @@ function renderQueryResult(data) {
   const cacheBadge = data.cache_hit
     ? `<span class="pill ok">CACHE HIT (sim ${data.cache_similarity})</span>`
     : `<span class="pill">CACHE MISS</span>`;
+  const refusalBadge = data.insufficient_context
+    ? `<span class="pill warn">INSUFFICIENT CONTEXT</span>`
+    : "";
+  const expandedBadge = data.expanded_query
+    ? `<span class="pill accent" title="${esc(data.expanded_query)}">Expanded Query</span>`
+    : "";
 
   document.getElementById("answer-badges").innerHTML = `
     <span class="pill accent">${esc(data.strategy)}</span>
     ${cacheBadge}
+    ${refusalBadge}
+    ${expandedBadge}
     <span class="pill">Model: ${esc(data.model_used)}</span>
   `;
 
@@ -279,6 +292,17 @@ async function loadCorpus() {
   const res = await fetch("/api/corpus");
   const data = await res.json();
   document.getElementById("corpus-stats-pill").textContent = `${data.total_documents} docs / ${data.total_chunks} chunks`;
+  const filterSelect = document.getElementById("doc-filter-select");
+  if (filterSelect) {
+    const prev = filterSelect.value;
+    filterSelect.innerHTML =
+      `<option value="">All Runbooks</option>` +
+      data.documents.map((d) => `<option value="${esc(d.doc_id)}">${esc(d.doc_id)}</option>`).join("");
+    if (prev && data.documents.some((d) => d.doc_id === prev)) {
+      filterSelect.value = prev;
+    }
+  }
+
   document.querySelector("#corpus-table tbody").innerHTML = data.documents
     .map(
       (d) => `
