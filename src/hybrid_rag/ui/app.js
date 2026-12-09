@@ -1,5 +1,8 @@
 const state = {
   latestReport: null,
+  sessionId: `sess-${Date.now()}`,
+  history: [],
+  apiKey: sessionStorage.getItem("hybrid_rag_api_key") || "",
 };
 
 function esc(str) {
@@ -8,6 +11,24 @@ function esc(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+async function apiFetch(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (state.apiKey) {
+    headers.set("X-API-Key", state.apiKey);
+  }
+  let res = await fetch(url, { ...options, headers });
+  if (res.status === 401) {
+    const entered = window.prompt("This API requires an API key (X-API-Key):", state.apiKey || "");
+    if (entered) {
+      state.apiKey = entered.trim();
+      sessionStorage.setItem("hybrid_rag_api_key", state.apiKey);
+      headers.set("X-API-Key", state.apiKey);
+      res = await fetch(url, { ...options, headers });
+    }
+  }
+  return res;
 }
 
 // Tab switching
@@ -57,6 +78,7 @@ async function runQuery() {
   try {
     const docFilter = document.getElementById("doc-filter-select")?.value;
     const minScoreRaw = document.getElementById("min-score-input")?.value?.trim();
+    const useStream = document.getElementById("stream-checkbox")?.checked ?? true;
     const payload = {
       query,
       strategy: document.getElementById("strategy-select").value,
@@ -65,19 +87,122 @@ async function runQuery() {
       expand_query: document.getElementById("expand-checkbox")?.checked ?? true,
       filters: docFilter ? { doc_id: docFilter } : null,
       min_score: minScoreRaw ? Number(minScoreRaw) : null,
+      history: state.history,
+      session_id: state.sessionId,
     };
-    const res = await fetch("/api/query", {
+
+    if (!useStream) {
+      const res = await apiFetch("/api/query", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        renderErrorResult(data.detail || `Request failed (${res.status})`);
+        return;
+      }
+      renderQueryResult(data);
+      recordTurn(query, data.answer);
+      loadHealth();
+      return;
+    }
+
+    const res = await apiFetch("/api/query/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    const data = await res.json();
-    renderQueryResult(data);
+    if (!res.ok || !res.body) {
+      const errData = await res.json().catch(() => ({}));
+      renderErrorResult(errData.detail || `Stream request failed (${res.status})`);
+      return;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let streamedAnswer = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split("\n\n");
+      buffer = blocks.pop() || "";
+
+      for (const block of blocks) {
+        if (!block.trim()) continue;
+        let eventName = "message";
+        let dataLine = "";
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event:")) eventName = line.slice(6).trim();
+          if (line.startsWith("data:")) dataLine += line.slice(5).trim();
+        }
+        if (!dataLine) continue;
+        const parsed = JSON.parse(dataLine);
+        if (eventName === "metadata") {
+          renderQueryResult({ ...parsed, answer: "", citations: [], invalid_citations: [], model_used: "streaming..." });
+        } else if (eventName === "token") {
+          streamedAnswer += parsed.text || "";
+          document.getElementById("answer-text").textContent = streamedAnswer;
+        } else if (eventName === "done") {
+          renderQueryResult(parsed);
+          recordTurn(query, parsed.answer);
+        } else if (eventName === "error") {
+          renderErrorResult(parsed.detail || "Streaming error");
+        }
+      }
+    }
     loadHealth();
   } finally {
     btn.disabled = false;
     btn.textContent = "Run Query";
   }
+}
+
+function renderErrorResult(message) {
+  document.getElementById("query-results").classList.remove("hidden");
+  document.getElementById("answer-badges").innerHTML = `<span class="pill fail">ERROR</span>`;
+  document.getElementById("answer-text").textContent = message;
+  document.getElementById("citations-row").innerHTML = "";
+}
+
+function recordTurn(userQuery, assistantAnswer) {
+  state.history.push({ role: "user", content: userQuery });
+  state.history.push({ role: "assistant", content: assistantAnswer });
+  if (state.history.length > 12) {
+    state.history = state.history.slice(-12);
+  }
+  renderChatThread();
+}
+
+function renderChatThread() {
+  const card = document.getElementById("chat-thread-card");
+  const container = document.getElementById("chat-thread");
+  const countEl = document.getElementById("chat-turns-count");
+  const turns = Math.floor(state.history.length / 2);
+  if (countEl) countEl.textContent = String(turns);
+  if (!card || !container) return;
+
+  if (!state.history.length) {
+    card.classList.add("hidden");
+    container.innerHTML = "";
+    return;
+  }
+  card.classList.remove("hidden");
+  document.getElementById("session-id-pill").textContent = state.sessionId;
+  container.innerHTML = state.history
+    .map((t) => `<div class="chat-msg ${esc(t.role)}"><strong>${t.role === "user" ? "You" : "Assistant"}:</strong> ${esc(t.content)}</div>`)
+    .join("");
+}
+
+async function resetChat() {
+  const oldSession = state.sessionId;
+  state.history = [];
+  state.sessionId = `sess-${Date.now()}`;
+  renderChatThread();
+  await apiFetch(`/api/sessions/${encodeURIComponent(oldSession)}`, { method: "DELETE" }).catch(() => {});
 }
 
 function renderQueryResult(data) {
@@ -90,6 +215,9 @@ function renderQueryResult(data) {
   const refusalBadge = data.insufficient_context
     ? `<span class="pill warn">INSUFFICIENT CONTEXT</span>`
     : "";
+  const condensedBadge = data.condensed_query
+    ? `<span class="pill accent" title="${esc(data.condensed_query)}">Follow-up Condensed</span>`
+    : "";
   const expandedBadge = data.expanded_query
     ? `<span class="pill accent" title="${esc(data.expanded_query)}">Expanded Query</span>`
     : "";
@@ -98,6 +226,7 @@ function renderQueryResult(data) {
     <span class="pill accent">${esc(data.strategy)}</span>
     ${cacheBadge}
     ${refusalBadge}
+    ${condensedBadge}
     ${expandedBadge}
     <span class="pill">Model: ${esc(data.model_used)}</span>
   `;
@@ -165,7 +294,7 @@ function renderQueryResult(data) {
 }
 
 async function clearCache() {
-  await fetch("/api/cache", { method: "DELETE" });
+  await apiFetch("/api/cache", { method: "DELETE" });
   loadHealth();
 }
 
@@ -173,7 +302,7 @@ async function loadLatestEval() {
   const emptyEl = document.getElementById("eval-empty");
   const contentEl = document.getElementById("eval-content");
   try {
-    const res = await fetch("/api/eval/latest");
+    const res = await apiFetch("/api/eval/latest");
     if (!res.ok) {
       emptyEl.textContent = "No evaluation report saved yet. Click 'Run Full Ablation Benchmark' to generate one.";
       emptyEl.classList.remove("hidden");
@@ -192,7 +321,7 @@ async function runEvaluation() {
   btn.disabled = true;
   btn.textContent = "Running 4-Way Benchmark...";
   try {
-    const res = await fetch("/api/eval/run", { method: "POST" });
+    const res = await apiFetch("/api/eval/run", { method: "POST" });
     const report = await res.json();
     renderAblationReport(report);
   } finally {
@@ -289,7 +418,8 @@ function renderCaseDrilldown(strategy) {
 }
 
 async function loadCorpus() {
-  const res = await fetch("/api/corpus");
+  const res = await apiFetch("/api/corpus");
+  if (!res.ok) return;
   const data = await res.json();
   document.getElementById("corpus-stats-pill").textContent = `${data.total_documents} docs / ${data.total_chunks} chunks`;
   const filterSelect = document.getElementById("doc-filter-select");
@@ -320,7 +450,7 @@ async function loadCorpus() {
     btn.addEventListener("click", async () => {
       const docId = btn.dataset.docId;
       btn.disabled = true;
-      await fetch(`/api/corpus/${encodeURIComponent(docId)}`, { method: "DELETE" });
+      await apiFetch(`/api/corpus/${encodeURIComponent(docId)}`, { method: "DELETE" });
       loadCorpus();
       loadHealth();
     });
@@ -328,6 +458,7 @@ async function loadCorpus() {
 }
 
 document.getElementById("run-query-btn").addEventListener("click", runQuery);
+document.getElementById("new-chat-btn")?.addEventListener("click", resetChat);
 document.getElementById("clear-cache-btn").addEventListener("click", clearCache);
 document.getElementById("run-eval-btn").addEventListener("click", runEvaluation);
 document.getElementById("drilldown-strategy-select").addEventListener("change", (e) => renderCaseDrilldown(e.target.value));
@@ -338,11 +469,15 @@ document.getElementById("ingest-file-form").addEventListener("submit", async (e)
   if (!file) return;
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch("/api/ingest", { method: "POST", body: fd });
+  const res = await apiFetch("/api/ingest", { method: "POST", body: fd });
   const data = await res.json();
-  document.getElementById("ingest-status").textContent = `Indexed ${data.chunks_added} new chunks (total: ${data.total_chunks}).`;
-  loadCorpus();
-  loadHealth();
+  document.getElementById("ingest-status").textContent = res.ok
+    ? `Indexed ${data.chunks_added} new chunks (total: ${data.total_chunks}).`
+    : `Error (${res.status}): ${data.detail || "Upload failed"}`;
+  if (res.ok) {
+    loadCorpus();
+    loadHealth();
+  }
 });
 
 document.getElementById("ingest-text-form").addEventListener("submit", async (e) => {
@@ -353,12 +488,16 @@ document.getElementById("ingest-text-form").addEventListener("submit", async (e)
   const fd = new FormData();
   fd.append("title", title || "Custom Runbook");
   fd.append("raw_text", rawText);
-  const res = await fetch("/api/ingest", { method: "POST", body: fd });
+  const res = await apiFetch("/api/ingest", { method: "POST", body: fd });
   const data = await res.json();
-  document.getElementById("ingest-status").textContent = `Indexed ${data.chunks_added} new chunks (total: ${data.total_chunks}).`;
-  document.getElementById("raw-text-input").value = "";
-  loadCorpus();
-  loadHealth();
+  document.getElementById("ingest-status").textContent = res.ok
+    ? `Indexed ${data.chunks_added} new chunks (total: ${data.total_chunks}).`
+    : `Error (${res.status}): ${data.detail || "Ingestion failed"}`;
+  if (res.ok) {
+    document.getElementById("raw-text-input").value = "";
+    loadCorpus();
+    loadHealth();
+  }
 });
 
 // Initial bootstrap

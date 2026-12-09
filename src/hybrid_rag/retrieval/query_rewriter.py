@@ -1,8 +1,20 @@
-"""Deterministic technical query expansion for SRE/platform acronyms and error codes."""
+"""Deterministic technical query expansion and multi-turn query condensation."""
 
 from __future__ import annotations
 
+from hybrid_rag.models import ChatTurn
 from hybrid_rag.retrieval.sparse import tokenize_technical
+
+_FOLLOWUP_CUES = frozenset({
+    "it", "its", "that", "this", "these", "those", "they", "them",
+    "there", "same", "above", "helm", "instead", "also", "then",
+})
+
+_FILLER_TOKENS = frozenset({
+    "can", "could", "did", "do", "does", "explain", "fix", "get", "happen",
+    "happens", "hello", "help", "me", "more", "please", "should", "tell",
+    "use", "using", "way", "would", "you", "your",
+})
 
 _SYNONYM_EXPANSIONS: dict[str, tuple[str, ...]] = {
     "k8s": ("kubernetes",),
@@ -25,6 +37,35 @@ _SYNONYM_EXPANSIONS: dict[str, tuple[str, ...]] = {
     "hpa": ("horizontalpodautoscaler",),
     "eviction": ("maxmemory-policy", "allkeys-lru"),
 }
+
+
+def condense_follow_up_query(query: str, history: list[ChatTurn]) -> str:
+    """Rewrite a follow-up question into a standalone retrieval query using recent user turns."""
+    user_turns = [t.content for t in history if t.role == "user" and t.content.strip()]
+    if not user_turns:
+        return query
+
+    q_words = [w.strip(".,?!:;()[]\"'").lower() for w in query.split()]
+    q_tokens = set(tokenize_technical(query))
+    has_followup_cue = any(w in _FOLLOWUP_CUES for w in q_words) or len(q_words) <= 6
+    if not has_followup_cue:
+        return query
+
+    carry_terms: list[str] = []
+    seen = set(q_tokens)
+    for prev in reversed(user_turns[-2:]):
+        for tok in tokenize_technical(prev):
+            if tok not in seen and tok not in _FILLER_TOKENS and len(tok) >= 2:
+                seen.add(tok)
+                carry_terms.append(tok)
+                if len(carry_terms) >= 8:
+                    break
+        if len(carry_terms) >= 8:
+            break
+
+    if not carry_terms:
+        return query
+    return f"{' '.join(carry_terms)} {query}"
 
 
 def expand_technical_query(query: str) -> str:

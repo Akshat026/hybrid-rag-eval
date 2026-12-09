@@ -5,7 +5,7 @@ from pathlib import Path
 from hybrid_rag.config import PROJECT_ROOT, Settings
 from hybrid_rag.generation.llm import LLMGeneration, LLMProvider
 from hybrid_rag.ingestion import chunk_document, load_corpus_directory
-from hybrid_rag.models import Chunk, Document, QueryRequest, RetrievedChunk
+from hybrid_rag.models import ChatTurn, Chunk, Document, QueryRequest, RetrievedChunk
 from hybrid_rag.retrieval import (
     BM25Retriever,
     HybridRAGPipeline,
@@ -14,7 +14,7 @@ from hybrid_rag.retrieval import (
     reciprocal_rank_fusion,
     tokenize_technical,
 )
-from hybrid_rag.retrieval.query_rewriter import expand_technical_query
+from hybrid_rag.retrieval.query_rewriter import condense_follow_up_query, expand_technical_query
 from hybrid_rag.retrieval.vector_store import QdrantVectorStore
 
 
@@ -262,3 +262,14 @@ def test_query_expansion_metadata_filtering_and_refusal():
     assert resp_refused.citations == []
     assert resp_refused.model_used == "none"
     assert resp_refused.estimated_cost_usd == 0.0
+
+
+def test_condense_follow_up_query():
+    history = [
+        ChatTurn(role="user", content="What causes Exit Code 137 OOMKilled in Kubernetes?"),
+        ChatTurn(role="assistant", content="Container RSS exceeded limits.memory."),
+    ]
+    condensed = condense_follow_up_query("How do I fix that in Helm?", history)
+    assert "137" in condensed
+    assert "oomkilled" in condensed
+    assert "kubernetes" in condensed

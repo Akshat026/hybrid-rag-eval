@@ -68,6 +68,13 @@ class Settings(BaseSettings):
     thresholds_path: str = str(PROJECT_ROOT / "config" / "eval_thresholds.yaml")
     reports_dir: str = str(PROJECT_ROOT / "reports")
 
+    # API Security, Upload & Conversation Hardening
+    api_key: str | None = None
+    cors_origins: list[str] = ["http://localhost:8000", "http://127.0.0.1:8000"]
+    max_upload_bytes: int = 5 * 1024 * 1024
+    rate_limit_rpm: int = 0
+    max_history_turns: int = 6
+
 
 # Approximate USD per 1M tokens for transparent cost estimation
 MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {

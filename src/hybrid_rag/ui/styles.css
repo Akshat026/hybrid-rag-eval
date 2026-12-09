@@ -477,3 +477,27 @@ th {
   text-align: center;
   color: var(--muted);
 }
+
+.chat-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.chat-msg {
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 0.86rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.chat-msg.user {
+  border-left: 3px solid var(--accent);
+}
+
+.chat-msg.assistant {
+  border-left: 3px solid var(--purple);
+}

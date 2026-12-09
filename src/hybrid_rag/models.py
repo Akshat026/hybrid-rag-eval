@@ -64,6 +64,13 @@ class StageLatency(BaseModel):
     total_ms: float = 0.0
 
 
+class ChatTurn(BaseModel):
+    """A single turn in a multi-turn conversation."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1)
+
+
 class QueryRequest(BaseModel):
     """API request payload for RAG query execution."""
 
@@ -74,13 +81,17 @@ class QueryRequest(BaseModel):
     filters: dict[str, str] | None = None
     min_score: float | None = None
     expand_query: bool | None = None
+    history: list[ChatTurn] = Field(default_factory=list)
+    session_id: str | None = None
 
 
 class QueryResponse(BaseModel):
     """Complete RAG response with citations, retrieved evidence, and telemetry."""
 
     query: str
+    condensed_query: str | None = None
     expanded_query: str | None = None
+    session_id: str | None = None
     strategy: RetrievalStrategy
     answer: str
     citations: list[str] = Field(default_factory=list)

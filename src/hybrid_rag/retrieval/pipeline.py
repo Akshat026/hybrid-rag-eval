@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
+from collections.abc import Iterator
 
 from hybrid_rag.cache import SemanticCache
 from hybrid_rag.config import Settings, estimate_cost_usd
 from hybrid_rag.generation import LLMProvider, build_llm_provider
+from hybrid_rag.generation.llm import SYSTEM_PROMPT, _build_context_block, _estimate_tokens
 from hybrid_rag.ingestion import chunk_documents, load_corpus_directory
 from hybrid_rag.models import (
     Chunk,
@@ -20,7 +23,7 @@ from hybrid_rag.models import (
 )
 from hybrid_rag.retrieval.embeddings import Embedder, build_embedder
 from hybrid_rag.retrieval.fusion import reciprocal_rank_fusion
-from hybrid_rag.retrieval.query_rewriter import expand_technical_query
+from hybrid_rag.retrieval.query_rewriter import condense_follow_up_query, expand_technical_query
 from hybrid_rag.retrieval.reranker import Reranker, build_reranker
 from hybrid_rag.retrieval.sparse import BM25Retriever, SQLiteFTS5Retriever, build_sparse_retriever
 from hybrid_rag.retrieval.vector_store import InMemoryVectorStore, QdrantVectorStore, VectorStore
@@ -234,24 +237,44 @@ class HybridRAGPipeline:
         lat.rerank_ms = round((time.perf_counter() - t0) * 1000, 3)
         return reranked, lat
 
-    def query(self, request: QueryRequest) -> QueryResponse:
-        """Run full RAG flow: embed -> semantic cache -> retrieve -> threshold -> generate -> cache."""
+    def _prepare_query(
+        self,
+        request: QueryRequest,
+    ) -> tuple[
+        QueryResponse | None,
+        list[RetrievedChunk],
+        StageLatency,
+        list[float] | None,
+        dict[str, str],
+        str | None,
+        str | None,
+        float,
+    ]:
+        """Run condensation, cache lookup, expansion, retrieval, and threshold checks."""
         t_start = time.perf_counter()
         lat = StageLatency()
         query_vector: list[float] | None = None
 
+        trimmed_history = request.history[-self.settings.max_history_turns :] if request.history else []
+        effective_query = condense_follow_up_query(request.query, trimmed_history)
+        condensed_query = effective_query if effective_query != request.query else None
+
         should_expand = self.settings.query_expansion_enabled if request.expand_query is None else request.expand_query
-        retrieval_query = expand_technical_query(request.query) if should_expand else request.query
+        retrieval_query = expand_technical_query(effective_query) if should_expand else effective_query
+        expanded_query = retrieval_query if retrieval_query != effective_query else None
         effective_min_score = request.min_score if request.min_score is not None else self.settings.min_relevance_score
 
         cache_filters: dict[str, str] = dict(request.filters or {})
         cache_filters["__expand"] = str(should_expand)
         if effective_min_score is not None:
             cache_filters["__min_score"] = str(effective_min_score)
+        if trimmed_history:
+            hist_blob = "|".join(f"{t.role}:{t.content}" for t in trimmed_history)
+            cache_filters["__history"] = hashlib.sha256(hist_blob.encode("utf-8")).hexdigest()[:16]
 
         if (self.cache is not None and request.use_cache) or request.strategy != "sparse_only":
             t0 = time.perf_counter()
-            query_vector = self.embedder.embed_query(request.query)
+            query_vector = self.embedder.embed_query(effective_query)
             lat.embed_query_ms = round((time.perf_counter() - t0) * 1000, 3)
 
         if self.cache is not None and request.use_cache and query_vector is not None:
@@ -266,18 +289,21 @@ class HybridRAGPipeline:
             if hit is not None:
                 cached_resp, sim = hit
                 lat.total_ms = round((time.perf_counter() - t_start) * 1000, 3)
-                return cached_resp.model_copy(
+                ready = cached_resp.model_copy(
                     update={
                         "query": request.query,
+                        "condensed_query": condensed_query,
+                        "session_id": request.session_id,
                         "cache_hit": True,
                         "cache_similarity": sim,
                         "estimated_cost_usd": 0.0,
                         "latency": lat,
                     }
                 )
+                return ready, ready.retrieved_chunks, lat, query_vector, cache_filters, condensed_query, expanded_query, t_start
 
         chunks, ret_lat = self.retrieve(
-            query=request.query,
+            query=effective_query,
             strategy=request.strategy,
             top_k=request.top_k,
             query_vector=query_vector,
@@ -294,13 +320,13 @@ class HybridRAGPipeline:
         if effective_min_score is not None:
             chunks = [rc for rc in chunks if rc.final_score >= effective_min_score]
 
-        expanded_query = retrieval_query if retrieval_query != request.query else None
-
         if not chunks:
             lat.total_ms = round((time.perf_counter() - t_start) * 1000, 3)
-            return QueryResponse(
+            refusal = QueryResponse(
                 query=request.query,
+                condensed_query=condensed_query,
                 expanded_query=expanded_query,
+                session_id=request.session_id,
                 strategy=request.strategy,
                 answer="Insufficient relevant runbook context found to answer this question reliably.",
                 citations=[],
@@ -315,32 +341,46 @@ class HybridRAGPipeline:
                 estimated_cost_usd=0.0,
                 latency=lat,
             )
+            return refusal, [], lat, query_vector, cache_filters, condensed_query, expanded_query, t_start
 
-        t0 = time.perf_counter()
-        gen = self.llm.generate(request.query, chunks)
-        lat.generation_ms = round((time.perf_counter() - t0) * 1000, 3)
-        lat.total_ms = round((time.perf_counter() - t_start) * 1000, 3)
+        return None, chunks, lat, query_vector, cache_filters, condensed_query, expanded_query, t_start
 
+    def _finalize_response(
+        self,
+        request: QueryRequest,
+        chunks: list[RetrievedChunk],
+        answer: str,
+        model_used: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+        lat: StageLatency,
+        query_vector: list[float] | None,
+        cache_filters: dict[str, str],
+        condensed_query: str | None,
+        expanded_query: str | None,
+    ) -> QueryResponse:
         valid_chunk_ids = {rc.chunk.chunk_id for rc in chunks}
-        raw_citations = sorted(set(_CITATION_RE.findall(gen.answer)))
+        raw_citations = sorted(set(_CITATION_RE.findall(answer)))
         citations = [cid for cid in raw_citations if cid in valid_chunk_ids]
         invalid_citations = [cid for cid in raw_citations if cid not in valid_chunk_ids]
 
-        cost_usd = estimate_cost_usd(gen.model_used, gen.prompt_tokens, gen.completion_tokens)
+        cost_usd = estimate_cost_usd(model_used, prompt_tokens, completion_tokens)
         response = QueryResponse(
             query=request.query,
+            condensed_query=condensed_query,
             expanded_query=expanded_query,
+            session_id=request.session_id,
             strategy=request.strategy,
-            answer=gen.answer,
+            answer=answer,
             citations=citations,
             invalid_citations=invalid_citations,
             insufficient_context=False,
             retrieved_chunks=chunks,
             cache_hit=False,
             cache_similarity=None,
-            model_used=gen.model_used,
-            prompt_tokens=gen.prompt_tokens,
-            completion_tokens=gen.completion_tokens,
+            model_used=model_used,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
             estimated_cost_usd=cost_usd,
             latency=lat,
         )
@@ -356,6 +396,112 @@ class HybridRAGPipeline:
             )
 
         return response
+
+    def query(self, request: QueryRequest) -> QueryResponse:
+        """Run full RAG flow: condense -> cache -> retrieve -> threshold -> generate -> cache."""
+        ready, chunks, lat, query_vector, cache_filters, condensed_query, expanded_query, t_start = (
+            self._prepare_query(request)
+        )
+        if ready is not None:
+            return ready
+
+        trimmed_history = request.history[-self.settings.max_history_turns :] if request.history else None
+        t0 = time.perf_counter()
+        gen = (
+            self.llm.generate(request.query, chunks, history=trimmed_history)
+            if trimmed_history
+            else self.llm.generate(request.query, chunks)
+        )
+        lat.generation_ms = round((time.perf_counter() - t0) * 1000, 3)
+        lat.total_ms = round((time.perf_counter() - t_start) * 1000, 3)
+
+        return self._finalize_response(
+            request=request,
+            chunks=chunks,
+            answer=gen.answer,
+            model_used=gen.model_used,
+            prompt_tokens=gen.prompt_tokens,
+            completion_tokens=gen.completion_tokens,
+            lat=lat,
+            query_vector=query_vector,
+            cache_filters=cache_filters,
+            condensed_query=condensed_query,
+            expanded_query=expanded_query,
+        )
+
+    def query_stream(self, request: QueryRequest) -> Iterator[dict[str, object]]:
+        """Stream retrieval metadata first, followed by token deltas and final QueryResponse."""
+        ready, chunks, lat, query_vector, cache_filters, condensed_query, expanded_query, t_start = (
+            self._prepare_query(request)
+        )
+
+        yield {
+            "event": "metadata",
+            "data": {
+                "query": request.query,
+                "condensed_query": condensed_query,
+                "expanded_query": expanded_query,
+                "session_id": request.session_id,
+                "strategy": request.strategy,
+                "cache_hit": ready.cache_hit if ready is not None else False,
+                "cache_similarity": ready.cache_similarity if ready is not None else None,
+                "insufficient_context": ready.insufficient_context if ready is not None else False,
+                "retrieved_chunks": [rc.model_dump() for rc in chunks],
+                "latency": lat.model_dump(),
+            },
+        }
+
+        if ready is not None:
+            if ready.answer:
+                yield {"event": "token", "data": {"text": ready.answer}}
+            yield {"event": "done", "data": ready.model_dump()}
+            return
+
+        trimmed_history = request.history[-self.settings.max_history_turns :] if request.history else None
+        t0 = time.perf_counter()
+        answer_parts: list[str] = []
+        stream_iter = (
+            self.llm.stream_generate(request.query, chunks, history=trimmed_history)
+            if trimmed_history
+            else self.llm.stream_generate(request.query, chunks)
+        )
+        for delta in stream_iter:
+            if delta:
+                answer_parts.append(delta)
+                yield {"event": "token", "data": {"text": delta}}
+
+        answer = "".join(answer_parts).strip() or "No answer generated."
+        lat.generation_ms = round((time.perf_counter() - t0) * 1000, 3)
+        lat.total_ms = round((time.perf_counter() - t_start) * 1000, 3)
+
+        model_used = {
+            "mock": "mock",
+            "gemini": self.settings.gemini_model,
+            "openai": self.settings.openai_model,
+            "ollama": "ollama",
+        }.get(self.settings.llm_provider, self.settings.llm_provider)
+        if not (
+            (self.settings.llm_provider == "gemini" and self.settings.gemini_api_key)
+            or (self.settings.llm_provider == "openai" and self.settings.openai_api_key)
+            or self.settings.llm_provider == "ollama"
+        ):
+            model_used = getattr(self.llm, "model", "mock") if self.settings.llm_provider != "mock" else "mock"
+
+        prompt_text = f"{SYSTEM_PROMPT}\n\n{request.query}\n\n{_build_context_block(chunks)}"
+        response = self._finalize_response(
+            request=request,
+            chunks=chunks,
+            answer=answer,
+            model_used=model_used,
+            prompt_tokens=_estimate_tokens(prompt_text),
+            completion_tokens=_estimate_tokens(answer),
+            lat=lat,
+            query_vector=query_vector,
+            cache_filters=cache_filters,
+            condensed_query=condensed_query,
+            expanded_query=expanded_query,
+        )
+        yield {"event": "done", "data": response.model_dump()}
 
     def corpus_summary(self) -> list[dict[str, str | int | dict[str, str]]]:
         """Summarize indexed documents, chunk counts, and metadata."""
